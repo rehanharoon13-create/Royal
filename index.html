@@ -2754,6 +2754,10 @@ function rPayOut(kind,fd,isUr){
   }
   var g2=el("div",{cls:"fg"});
   var dlA=el("datalist",{id:"dl_po_acc"});effectiveAccounts().forEach(function(a){dlA.appendChild(el("option",{value:a}));});w.appendChild(dlA);
+  if(!isV){
+    var dlJ=el("datalist",{id:"dl_po_job"});["Plumber","Electrician","Carpenter","Mason","Painter","Tiler","Polish","Welder","Aluminium / Glass","False ceiling","Labour","Supervisor","Driver","Other"].forEach(function(j){dlJ.appendChild(el("option",{value:j}));});w.appendChild(dlJ);
+    g2.appendChild(Fld("Job / trade (pick or type)",Inp(F.job,function(v){F.job=v;},"text","e.g. Plumber, Electrician, or type your own","dl_po_job")));
+  }
   g2.appendChild(Fld(isV?"Charge to site / account (optional)":"Site / account",Inp(F.account,function(v){F.account=v;},"text",isV?"Leave blank to keep it under the vendor":"","dl_po_acc")));
   w.appendChild(g2);
   w.appendChild(Fld("Details",TA(F.part,function(v){F.part=v;},2,"")));
@@ -2767,10 +2771,10 @@ function rPayOut(kind,fd,isUr){
     var lk=uid();var dt=F.date||today();var no=nCBNo();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
     var acct=(F.account||"").trim()||(isV?obj.name:(obj.site||obj.name));
     var sub=isV?"Vendor Payment":(F.stage||"Contractor Payment");
-    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(!isV&&(F.job||"").trim()?F.job.trim()+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
     S.cb=[...S.cb,row];svRow("cb","r7_cb",row);
     if(isV){var ve={id:uid(),vid:obj.id,type:"pay",amount:amt,date:dt,description:"Payment \u2014 "+(F.part||"paid"),by:S.user,linkId:lk,created:now2()};S.ventry=[...S.ventry,ve];svRow("ventry","r7_ve",ve);}
-    if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 ")+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
+    if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 "+((F.job||"").trim()?F.job.trim()+" \u2014 ":""))+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
     addAudit(isV?"PAY_VENDOR":"PAY_CONTRACTOR",obj.name+" Rs "+amt+(isBank?" (bank)":" (cash)"));
     S.fd["payout_"+kind]=null;delete S.photo[PF];toast((isV?"Vendor":"Contractor")+" paid"+(isDirP?"":" \u2014 awaiting approval"));render();
   },"btn-g btn-full"));
