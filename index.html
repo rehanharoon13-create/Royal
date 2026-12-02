@@ -965,10 +965,23 @@ function accountLedger(accountKind,accountId,opts){
      untouched by this flag and still only ever sums posted rows. */
   var includeProvisional=!!opts.includeProvisional;
   var lcnt=accountKind==="person"?linkCounts():null;
+  /* Money paid straight from a bank or a credit card (cheque / online transfer to a vendor, card expense,
+     money received into a bank) never passes through anyone's cash. Its cash-book row is the expense record
+     for the account, site and P&L, so it must not also reduce or increase a person's cash. */
+  var bankCardLinks=null;
+  if(accountKind==="person"){bankCardLinks={};S.bank.forEach(function(b){if(b.linkId)bankCardLinks[b.linkId]=1;});S.cc.forEach(function(c){if(c.linkId&&c.typ!=="pay")bankCardLinks[c.linkId]=1;});}
+  function settledOutsideCash(e){
+    if(!e.linkId||!bankCardLinks[e.linkId])return false;
+    if(e.account==="Cash Given"||e.account==="Cash Received")return false;
+    if(e.subAccount==="Cash Deposit"||e.subAccount==="ATM Withdrawal"||e.subAccount==="CC Payment")return false;
+    if(BANKS.some(function(b){return b.name===e.account;}))return false;
+    return true;
+  }
   var rows=S.cb.filter(function(e){
     if(!includeAllStatuses&&!includeProvisional&&e.status!=="posted")return false;
     if(accountKind==="person"){
       if(e.person!==accountId)return false;
+      if(settledOutsideCash(e))return false;
       /* Transfer Between Accounts posts both legs on the director; they net to zero in
          the person's cash, so keep them out of the personal cash book (still visible in
          the journal and in each site/account ledger). Give Cash legs stay. */
@@ -2293,6 +2306,8 @@ function qaCatalog(){
   var canCash=role==="director"||role==="danish";
   add({id:"addCB",l:"New Entry",e:"\u2795",go:function(){openNewEntry("expense");}});
   add({id:"giveCash",l:"Give Cash",e:"\uD83D\uDCB8",go:function(){openNewEntry("give");}});
+  add({id:"payVendor",l:"Pay Vendor",e:"\uD83D\uDCB5",go:function(){openNewEntry("payVendor");}});
+  add({id:"payContr",l:"Pay Contractor",e:"\uD83D\uDC77",go:function(){openNewEntry("payContr");}});
   add({id:"takeCash",l:"Take Cash",e:"\uD83D\uDCB0",go:function(){openNewEntry("take");}});
   if(role==="director")add({id:"xferAcc",l:"Transfer Accounts",e:"\u21C4",go:function(){openNewEntry("transfer");}});
   if(canCash)add({id:"teamCash",l:"Member Cash Positions",e:"\uD83D\uDC65",widget:true,go:function(){}});
@@ -2717,6 +2732,50 @@ function rMyEntries(){
 }
 
 
+function rPayOut(kind,fd,isUr){
+  var isV=kind==="payVendor";var w=el("div",{});
+  var F=S.fd["payout_"+kind]=S.fd["payout_"+kind]||{who:"",amount:"",date:today(),from:"cash:"+actor(),account:"",sub:"",part:"",stage:""};
+  var list=isV?S.vendors.slice().sort(function(a,b){return a.name.localeCompare(b.name);}):S.contractors.slice().sort(function(a,b){return a.name.localeCompare(b.name);});
+  function paidTo(c){return S.cb.filter(function(e){return e.status==="posted"&&e.vendorName&&e.vendorName.toLowerCase()===c.name.toLowerCase()&&e.debit>0;}).reduce(function(x,e){return x+parseFloat(e.debit||0);},0);}
+  var obj=list.find(function(x){return x.id===F.who;});
+  w.appendChild(el("div",{cls:"al-b"},isV?"Pays a vendor. Their balance on the vendor ledger goes down, and the cash or bank you pay from goes down. All of it is linked as one entry.":"Pays a contractor. It shows on the contractor's statement against the stage you choose, on the site ledger, and reduces the cash or bank you pay from. All of it is linked as one entry."));
+  var g=el("div",{cls:"fg"});
+  g.appendChild(Fld(isV?"Vendor":"Contractor",Sel(F.who,function(v){F.who=v;var o=list.find(function(x){return x.id===v;});if(o&&!isV){F.account=o.site||F.account;}F.stage="";render();},list.map(function(x){return{v:x.id,l:x.name+(isV?(vBal(x.id)>0?"  \u2014 owed "+num(vBal(x.id)):""):"")};}))));
+  g.appendChild(Fld("Amount (Rs)",Inp(F.amount,function(v){F.amount=v;},"number","0")));
+  g.appendChild(Fld("Date",Inp(F.date,function(v){F.date=v;},"date")));
+  var srcOpts=U.filter(function(u){return isMgrNow()||u.id===actor();}).map(function(u){return{v:"cash:"+u.id,l:"Cash \u2014 "+u.name+" ("+num(pBal(u.id))+")"};}).concat(BANKS.map(function(b){return{v:"bank:"+b.id,l:"Bank \u2014 "+b.name+" ("+num(bBal(b.id))+")"};}));
+  g.appendChild(Fld("Paid from",Sel(F.from,function(v){F.from=v;},srcOpts)));
+  w.appendChild(g);
+  if(obj){
+    if(isV){var ow=vBal(obj.id);w.appendChild(el("div",{cls:ow>0?"al-w":"al-b"},obj.name+(ow>0?" is owed "+Rs(ow)+".":" \u2014 nothing owed right now; this will show as an advance.")));}
+    else{var tp=paidTo(obj),cv=parseFloat(obj.value||0);w.appendChild(el("div",{cls:"al-b"},obj.name+" \u00B7 site "+(obj.site||"\u2014")+" \u00B7 contract "+Rs(cv)+" \u00B7 paid "+Rs(tp)+" \u00B7 balance "+Rs(cv-tp)));
+      var stages=((obj.schedule||[]).map(function(x){return x.name;})).filter(Boolean);
+      if(stages.length)w.appendChild(Fld("Stage being paid",Sel(F.stage,function(v){F.stage=v;},stages)));}
+  }
+  var g2=el("div",{cls:"fg"});
+  var dlA=el("datalist",{id:"dl_po_acc"});effectiveAccounts().forEach(function(a){dlA.appendChild(el("option",{value:a}));});w.appendChild(dlA);
+  g2.appendChild(Fld(isV?"Charge to site / account (optional)":"Site / account",Inp(F.account,function(v){F.account=v;},"text",isV?"Leave blank to keep it under the vendor":"","dl_po_acc")));
+  w.appendChild(g2);
+  w.appendChild(Fld("Details",TA(F.part,function(v){F.part=v;},2,"")));
+  var PF="payout_photo_"+kind;
+  w.appendChild(PhotoZone(PF,"Attach receipt / proof (optional)"));
+  w.appendChild(btn(isV?"Pay Vendor":"Pay Contractor",async function(){
+    var amt=parseFloat(F.amount);if(!obj){toast("Choose who you are paying",true);return;}if(!amt||amt<=0){toast("Enter amount",true);return;}
+    var isBank=(F.from||"").indexOf("bank:")===0;var srcId=(F.from||"").slice(5);var person=isBank?actor():(srcId||actor());
+    var ph=S.photo[PF]||{};var url="";
+    if(ph.b64){toast("Saving photo...",false,2500);url=await sbUploadPhoto(ph.b64,ph.mime,"payout");if(!url)toast("Photo could not be saved \u2014 recording without it",true,3500);}
+    var lk=uid();var dt=F.date||today();var no=nCBNo();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
+    var acct=(F.account||"").trim()||(isV?obj.name:(obj.site||obj.name));
+    var sub=isV?"Vendor Payment":(F.stage||"Contractor Payment");
+    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    S.cb=[...S.cb,row];svRow("cb","r7_cb",row);
+    if(isV){var ve={id:uid(),vid:obj.id,type:"pay",amount:amt,date:dt,description:"Payment \u2014 "+(F.part||"paid"),by:S.user,linkId:lk,created:now2()};S.ventry=[...S.ventry,ve];svRow("ventry","r7_ve",ve);}
+    if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 ")+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
+    addAudit(isV?"PAY_VENDOR":"PAY_CONTRACTOR",obj.name+" Rs "+amt+(isBank?" (bank)":" (cash)"));
+    S.fd["payout_"+kind]=null;delete S.photo[PF];toast((isV?"Vendor":"Contractor")+" paid"+(isDirP?"":" \u2014 awaiting approval"));render();
+  },"btn-g btn-full"));
+  return Card(isV?"Pay a Vendor":"Pay a Contractor",null,w);
+}
 function rAddCB(){
   var FID="addCB";
   if(!S.fd[FID])S.fd[FID]={mode:"expense",date:today(),account:"",sub:"",area:"",qty:"",rate:"",vendor:"",billNo:"",part:"",partUr:"",debit:"",credit:"",giveTo:"",_fix:null};
@@ -2727,7 +2786,7 @@ function rAddCB(){
   if(canUrdu())w.appendChild(LangToggle());
   if(isDir)w.appendChild(el("div",{cls:"al-b"},"Director entry — posts directly to ledger"));
 
-  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"take",l:isUr?"کسی سے نقد رقم لیں":"Take Cash from Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}];
+  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"payVendor",l:"Pay Vendor"},{v:"payContr",l:"Pay Contractor"},{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"take",l:isUr?"کسی سے نقد رقم لیں":"Take Cash from Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}];
   var onType=function(v){
     if(v==="chq"||v==="dep"||v==="bankxfer"){set({view:"bank",tab:Object.assign({},S.tab,{bank:v==="chq"?"chq":v==="dep"?"dep":"xfer"})});return;}
     fd.mode=v;render();
@@ -2735,6 +2794,7 @@ function rAddCB(){
   var typeRow=el("div",{cls:"typechips"});
   typeOpts.forEach(function(o){typeRow.appendChild(el("button",{cls:"tchip"+(fd.mode===o.v?" on":""),type:"button",onClick:function(){onType(o.v);}},o.l));});
   w.appendChild(Fld(isUr?"قسم":"Entry Type",typeRow));
+  if(fd.mode==="payVendor"||fd.mode==="payContr"){var wrapP=el("div",{});wrapP.appendChild(w);wrapP.appendChild(rPayOut(fd.mode,fd,isUr));return wrapP;}
 
   if(fd.mode==="transfer"){
     if(!isDir){
@@ -4332,11 +4392,12 @@ function rVendors(){
       w.appendChild(btn("Delete Vendor",function(){if(!confirm("Delete this vendor? Their bill/payment history stays but will no longer be linked to a named vendor."))return;addAudit("DELETE_VENDOR",v.name);removeRow("vendors","r7_vn",vidDel);toast("Vendor deleted");set({tab:Object.assign({},S.tab,{vndSel:""})});},"btn-neg btn-sm"));
     }
 
+    w.appendChild(btn("Pay this vendor",function(){S.fd.payout_payVendor={who:v.id,amount:"",date:today(),from:"cash:"+actor(),account:"",sub:"",part:"",stage:""};openNewEntry("payVendor");},"btn-g btn-sm"));
     var FID2="ve_"+v.id;if(!S.fd[FID2])S.fd[FID2]={type:"bill",amount:"",date:today(),desc:""};var fe=S.fd[FID2];
     var addTxnCard=Card("Add Transaction");
     var addTxnBody=addTxnCard.querySelector(".cb");
     var fg2=el("div",{cls:"fg"});fg2.appendChild(Fld("Type",Sel(fe.type,function(val){fe.type=val;},[{v:"bill",l:"New Bill"},{v:"pay",l:"Payment"}])));fg2.appendChild(Fld("Amount",Inp(fe.amount,function(v){fe.amount=v;},"number")));fg2.appendChild(Fld("Date",Inp(fe.date,function(v){fe.date=v;},"date")));fg2.appendChild(Fld("Details",Inp(fe.desc,function(v){fe.desc=v;},"text")));addTxnBody.appendChild(fg2);
-    var vid=v.id;addTxnBody.appendChild(btn("Add Transaction",function(){if(!fe.amount){toast("Enter amount",true);return;}var newVEntry={id:uid(),vid:vid,type:fe.type,amount:parseFloat(fe.amount),date:fe.date||today(),description:fe.desc,by:S.user,created:now2()};S.ventry=[...S.ventry,newVEntry];svRow("ventry","r7_ve",newVEntry);S.fd[FID2]={type:"bill",amount:"",date:today(),desc:""};toast("Added");render();},"btn-g btn-full"));
+    var vid=v.id;addTxnBody.appendChild(btn("Add Transaction",function(){if(!fe.amount){toast("Enter amount",true);return;}if(fe.type==="pay"){S.fd.payout_payVendor={who:vid,amount:fe.amount,date:fe.date||today(),from:"cash:"+actor(),account:"",sub:"",part:fe.desc||"",stage:""};toast("Payments are recorded on the Pay Vendor tab so cash, bank and vendor ledger stay linked");openNewEntry("payVendor");return;}var newVEntry={id:uid(),vid:vid,type:fe.type,amount:parseFloat(fe.amount),date:fe.date||today(),description:fe.desc,by:S.user,created:now2()};S.ventry=[...S.ventry,newVEntry];svRow("ventry","r7_ve",newVEntry);S.fd[FID2]={type:"bill",amount:"",date:today(),desc:""};toast("Added");render();},"btn-g btn-full"));
     w.appendChild(addTxnCard);
 
     /* Real vendor ledger statement — every bill and payment that makes up the
@@ -4460,6 +4521,7 @@ function rContr(){
       var vc=el("div",{cls:"vc"});
       vc.appendChild(dv({display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:"8px",marginBottom:"10px",paddingBottom:"9px",borderBottom:"1px solid var(--bd)"},dv({},el("div",{style:{fontWeight:"700",fontSize:"14px"}},c.name),el("div",{style:{fontSize:"11px",color:"var(--ink4)",marginTop:"3px"}},c.site)),el("div",{style:{textAlign:"right"}},el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"16px",fontWeight:"600",color:"var(--neg)"}},Rs(remaining)+" remaining"),el("div",{style:{fontSize:"10px",color:"var(--ink4)"}},Rs(totalPaid)+" paid of "+Rs(c.value)))));
       vc.appendChild(ProgBar(pct,pct>=100?"linear-gradient(90deg,var(--pos),#3A6B4A)":undefined));
+      vc.appendChild(btn("Pay this contractor",function(){S.fd.payout_payContr={who:c.id,amount:"",date:today(),from:"cash:"+actor(),account:c.site||"",sub:"",part:"",stage:""};openNewEntry("payContr");},"btn-g btn-sm"));
       if(ROLE_MAP[S.user]==="director"){
         var cidDel=c.id;
         vc.appendChild(btn("Delete Contractor",function(){if(!confirm("Delete this contractor? Their payment history stays but will no longer be linked to a named contractor."))return;addAudit("DELETE_CONTRACTOR",c.name);removeRow("contractors","r7_co",cidDel);toast("Contractor deleted");render();},"btn-neg btn-sm"));
