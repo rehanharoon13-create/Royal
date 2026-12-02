@@ -2770,11 +2770,11 @@ function rPayOut(kind,fd,isUr){
     if(ph.b64){toast("Saving photo...",false,2500);url=await sbUploadPhoto(ph.b64,ph.mime,"payout");if(!url)toast("Photo could not be saved \u2014 recording without it",true,3500);}
     var lk=uid();var dt=F.date||today();var no=nCBNo();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
     var acct=(F.account||"").trim()||(isV?obj.name:(obj.site||obj.name));
-    var sub=isV?"Vendor Payment":(F.stage||"Contractor Payment");
-    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(!isV&&(F.job||"").trim()?F.job.trim()+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    var sub=isV?"Vendor Payment":((F.job||"").trim()||F.stage||"Contractor Payment");
+    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(!isV&&F.stage?" [Stage: "+F.stage+"]":"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
     S.cb=[...S.cb,row];svRow("cb","r7_cb",row);
     if(isV){var ve={id:uid(),vid:obj.id,type:"pay",amount:amt,date:dt,description:"Payment \u2014 "+(F.part||"paid"),by:S.user,linkId:lk,created:now2()};S.ventry=[...S.ventry,ve];svRow("ventry","r7_ve",ve);}
-    if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 "+((F.job||"").trim()?F.job.trim()+" \u2014 ":""))+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
+    if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 ")+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
     addAudit(isV?"PAY_VENDOR":"PAY_CONTRACTOR",obj.name+" Rs "+amt+(isBank?" (bank)":" (cash)"));
     S.fd["payout_"+kind]=null;delete S.photo[PF];toast((isV?"Vendor":"Contractor")+" paid"+(isDirP?"":" \u2014 awaiting approval"));render();
   },"btn-g btn-full"));
@@ -4537,7 +4537,7 @@ function rContr(){
       schedCard.appendChild(el("div",{style:{fontSize:"10px",fontWeight:"700",letterSpacing:".1em",textTransform:"uppercase",color:"var(--ink4)",marginBottom:"8px"}},"Payment Schedule"));
       if(schedule.length){
         schedule.forEach(function(s,idx){
-          var stagePaid=matchedPayments.filter(function(p){return (p.subAccount||"").toLowerCase()===s.name.toLowerCase();}).reduce(function(sum,p){return sum+parseFloat(p.debit||0);},0);
+          var stagePaid=matchedPayments.filter(function(p){return (p.subAccount||"").toLowerCase()===s.name.toLowerCase()||(p.particulars||"").indexOf("[Stage: "+s.name+"]")>=0;}).reduce(function(sum,p){return sum+parseFloat(p.debit||0);},0);
           var srow=dv({display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:idx<schedule.length-1?"1px solid var(--bd)":"none",fontSize:"12px"});
           srow.appendChild(el("span",{},s.name));
           srow.appendChild(el("span",{style:{color:stagePaid>=s.amount?"var(--pos)":"var(--ink3)"}},Rs(stagePaid)+" / "+Rs(s.amount)));
