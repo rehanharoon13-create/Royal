@@ -432,7 +432,7 @@ function removeRow(stateKey,localKey,id){
   var m=SB_TBLS[localKey];
   if(m)sbDel(m.t,id);
   if(linkId){
-    [["cb","r7_cb"],["bank","r7_bk"],["salrec","r7_sal"],["cc","r7_cc"],["petty","r7_pt"],["vouchers","r7_vo"]].forEach(function(pair){
+    [["cb","r7_cb"],["bank","r7_bk"],["salrec","r7_sal"],["cc","r7_cc"],["petty","r7_pt"],["vouchers","r7_vo"],["comPay","r7_cpy"]].forEach(function(pair){
       var sk=pair[0],lk=pair[1];
       if(sk===stateKey)return; // already handled above; avoid re-filtering the same array mid-loop
       var linked=(S[sk]||[]).filter(function(e){return e.linkId===linkId;});
@@ -510,7 +510,7 @@ var CARDS=[{id:"bop",name:"BOP Credit Card",due:22},{id:"js",name:"JS Bank",due:
 /* NOTE: per-employee "X Cash" text accounts were removed from here — Give Cash mode
    (see rAddCB) is the only correct way to move cash to a team member, since typing a name
    into a free-text account field here would NOT actually credit that person's balance. */
-var ACCS=["B-552","G-396","G-139","J-1","Doors","W-93","Office","TDC","Suspense","Cash Office","Payables","Other Exp","Personal","HS Meezan","Ahmad Meezan","Rehan Alfalah","Cash Given","Cash Received","Office Exp","Zaheer","Ather","Rehan Expense"];
+var ACCS=["B-552","G-396","G-139","J-1","Doors","W-93","Office","TDC","Suspense","Cash Office","Payables","Other Exp","Personal","HS Meezan","Ahmad Meezan","Rehan Alfalah","Cash Given","Cash Received","Office Exp","Zaheer","Ather","Rehan Expense","Sales Commission"];
 
 /* Sub-account suggestions specific to Office Exp — shown only when Office Exp is the
    selected main account, instead of the generic construction-material SUBS list which
@@ -589,7 +589,7 @@ var S={
   quotations:LD("r7_quo",[]),
   complaints:LD("r7_cmp",[]),
   leaveReqs:LD("r7_lv",[]),advReqs:LD("r7_adv",[]),salrec:LD("r7_sal",[]),
-  vouchers:LD("r7_vo",[]),petty:LD("r7_pt",[]),
+  vouchers:LD("r7_vo",[]),petty:LD("r7_pt",[]),comPlans:LD("r7_cpl",[]),comDeals:LD("r7_cdl",[]),comPay:LD("r7_cpy",[]),
   bills:LD("r7_bl",BILLS_DEF.map(function(b){return{id:b.id,n:b.n,prop:b.prop,cat:b.cat,due:b.due,amt:b.amt,paid:null};})),
   esc:LD("r7_esc",[]),auditLog:LD("r7_au",[]),appUsers:LD("r7_usr",[]),accRenames:LD("r7_accren",{}),deviceReqs:LD("r7_dev",[]),
   /* Chart of Accounts (light version): a director-managed, editable list layered on
@@ -682,6 +682,9 @@ var SB_TBLS={
   "r7_sal":{t:"salrec",up:function(r){return{id:r.id,person:r.person,role:r.role||null,amount:r.amount||0,month:r.month,paid_by:r.paidBy||null,paid_at:r.paidAt||null,link_id:r.linkId||null};}},
   "r7_usr":{t:"app_users",up:function(r){return{id:r.id,name:r.name,username:r.username||null,job_title:r.jobTitle||null,base_role:r.baseRole||"staff",init:r.init||null,clr:r.clr||null,lang:r.lang||"en",email:r.email||null,custom:!!r.custom,active:r.active!==false,perms:r.perms||{},created_by:r.createdBy||null,created_at:r.created||null};}},
   "r7_dev":{t:"device_requests",up:function(r){return{id:r.id,user_id:r.userId,device_id:r.deviceId,device_label:r.label||null,status:r.status,requested_at:r.requestedAt||null,decided_by:r.decidedBy||null,decided_at:r.decidedAt||null};}},
+  "r7_cpl":{t:"commission_plans",up:function(r){return{id:r.id,person:r.person,rate_pct:r.rate||0,note:r.note||null,updated_at:r.updated||null,created_at:r.created||null};}},
+  "r7_cdl":{t:"commission_deals",up:function(r){return{id:r.id,person:r.person,client:r.client||null,deal_amount:r.amount||0,rate_pct:r.rate||0,commission:r.commission||0,date:r.date||null,lead_id:r.leadId||null,notes:r.notes||null,created_at:r.created||null};}},
+  "r7_cpy":{t:"commission_pay",up:function(r){return{id:r.id,person:r.person,amount:r.amount||0,date:r.date||null,note:r.note||null,paid_by:r.paidBy||null,link_id:r.linkId||null,created_at:r.created||null};}},
   "r7_vo":{t:"vouchers",up:function(r){return{id:r.id,v_no:r.vNo||null,type:r.type||null,date:r.date||null,account:r.account||null,sub_account:r.subAccount||null,amount:r.amount||0,particulars:r.particulars||null,ref:r.ref||null,by_user:r.by||null,link_id:r.linkId||null,created_at:r.created||null};}},
   "r7_pt":{t:"petty",up:function(r){return{id:r.id,typ:r.typ,amount:r.amount||0,date:r.date||null,particulars:r.particulars||null,account:r.account||null,by_user:r.by||null,link_id:r.linkId||null,created_at:r.created||null};}},
   "r7_esc":{t:"escalations",up:function(r){return{id:r.id,type:r.type||null,entry_id:r.entryId||null,note:r.note||null,by_user:r.by||null,resolved:r.resolved||false,created_at:r.at||null};}},
@@ -715,6 +718,9 @@ function dnAD(r){return{id:r.id,userId:r.user_id||"",name:r.name,amount:parseFlo
 function dnSAL(r){return{id:r.id,person:r.person,role:r.role||"",amount:parseFloat(r.amount||0),month:r.month,paidBy:r.paid_by||"",paidAt:r.paid_at||"",linkId:r.link_id||""};}
 function dnUSR(r){var p=r.perms;if(typeof p==="string"){try{p=JSON.parse(p);}catch(e){p={};}}return{id:r.id,name:r.name||r.id,username:r.username||"",jobTitle:r.job_title||"",baseRole:r.base_role||"staff",init:r.init||"",clr:r.clr||"",lang:r.lang||"en",email:r.email||"",custom:!!r.custom,active:r.active!==false,perms:p||{},createdBy:r.created_by||"",created:r.created_at||""};}
 function dnDEV(r){return{id:r.id,userId:r.user_id,deviceId:r.device_id,label:r.device_label||"",status:r.status||"pending",requestedAt:r.requested_at||"",decidedBy:r.decided_by||"",decidedAt:r.decided_at||""};}
+function dnCPL(r){return{id:r.id,person:r.person,rate:parseFloat(r.rate_pct||0),note:r.note||"",updated:r.updated_at||"",created:r.created_at||""};}
+function dnCDL(r){return{id:r.id,person:r.person,client:r.client||"",amount:parseFloat(r.deal_amount||0),rate:parseFloat(r.rate_pct||0),commission:parseFloat(r.commission||0),date:r.date||"",leadId:r.lead_id||"",notes:r.notes||"",created:r.created_at||""};}
+function dnCPY(r){return{id:r.id,person:r.person,amount:parseFloat(r.amount||0),date:r.date||"",note:r.note||"",paidBy:r.paid_by||"",linkId:r.link_id||"",created:r.created_at||""};}
 function dnVO(r){return{id:r.id,vNo:r.v_no||"",type:r.type||"",date:r.date||"",account:r.account||"",subAccount:r.sub_account||"",amount:parseFloat(r.amount||0),particulars:r.particulars||"",ref:r.ref||"",by:r.by_user||"",linkId:r.link_id||"",created:r.created_at||""};}
 function dnPT(r){return{id:r.id,typ:r.typ,amount:parseFloat(r.amount||0),date:r.date||"",particulars:r.particulars||"",account:r.account||"",by:r.by_user||"",linkId:r.link_id||"",created:r.created_at||""};}
 function dnESC(r){return{id:r.id,type:r.type||"",entryId:r.entry_id||"",note:r.note||"",by:r.by_user||"",resolved:r.resolved||false,at:r.created_at||""};}
@@ -794,7 +800,7 @@ async function loadFromSupabase(silent){
       {t:"quotations",p:"quotations",f:dnQuo,k:"r7_quo"},
       {t:"employees",p:"employees",f:dnEMP,k:"r7_emp"},{t:"attendance",p:"attendance",f:dnATT,k:"r7_att"},
       {t:"leave_reqs",p:"leaveReqs",f:dnLV,k:"r7_lv"},{t:"adv_reqs",p:"advReqs",f:dnAD,k:"r7_adv"},
-      {t:"salrec",p:"salrec",f:dnSAL,k:"r7_sal"},{t:"vouchers",p:"vouchers",f:dnVO,k:"r7_vo"},
+      {t:"salrec",p:"salrec",f:dnSAL,k:"r7_sal"},{t:"vouchers",p:"vouchers",f:dnVO,k:"r7_vo"},{t:"commission_plans",p:"comPlans",f:dnCPL,k:"r7_cpl"},{t:"commission_deals",p:"comDeals",f:dnCDL,k:"r7_cdl"},{t:"commission_pay",p:"comPay",f:dnCPY,k:"r7_cpy"},
       {t:"petty",p:"petty",f:dnPT,k:"r7_pt"},{t:"escalations",p:"esc",f:dnESC,k:"r7_esc"},
       {t:"audit_log",p:"auditLog",f:dnAUD,k:"r7_au"},{t:"daily_reports",p:"dailyReports",f:dnDR,k:"r7_dr"},
       {t:"app_users",p:"appUsers",f:dnUSR,k:"r7_usr"},{t:"device_requests",p:"deviceReqs",f:dnDEV,k:"r7_dev"}
@@ -938,13 +944,23 @@ function accountLedger(accountKind,accountId,opts){
      posted-only balance (used for company reports, site budgets, director views) is
      untouched by this flag and still only ever sums posted rows. */
   var includeProvisional=!!opts.includeProvisional;
+  var lcnt=accountKind==="person"?linkCounts():null;
   var rows=S.cb.filter(function(e){
     if(!includeAllStatuses&&!includeProvisional&&e.status!=="posted")return false;
-    if(accountKind==="person")return e.person===accountId;
+    if(accountKind==="person"){
+      if(e.person!==accountId)return false;
+      /* Transfer Between Accounts posts both legs on the director; they net to zero in
+         the person's cash, so keep them out of the personal cash book (still visible in
+         the journal and in each site/account ledger). Give Cash legs stay. */
+      if(e.linkId&&lcnt[e.linkId]>=2&&e.account!=="Cash Given"&&e.account!=="Cash Received")return false;
+      return true;
+    }
     return e.account===accountId||e.subAccount===accountId;
   }).sort(function(a,b){
-    var av=a.created||a.date||"";var bv=b.created||b.date||"";
-    return av>bv?1:-1;
+    var ad=a.date||"",bd=b.date||"";
+    if(ad!==bd)return ad>bd?1:-1;
+    var av=a.created||"",bv=b.created||"";
+    return av>bv?1:(av<bv?-1:0);
   });
   var debit=0,credit=0;
   rows.forEach(function(e){
@@ -1089,7 +1105,13 @@ function allActiveAccounts(){
 }
 
 function pBal(pid){return accountLedger("person",pid).balance;}
-function bBal(bid){return S.bank.filter(function(e){return e.bid===bid;}).reduce(function(s,e){return s+(e.typ==="in"?parseFloat(e.amount||0):-parseFloat(e.amount||0));},0);}
+function bBal(bid){
+  return S.bank.filter(function(e){
+    if(e.bid!==bid)return false;
+    if(e.linkId){var lc=S.cb.find(function(c){return c.linkId===e.linkId;});if(lc&&lc.status==="rejected")return false;}
+    return true;
+  }).reduce(function(s,e){return s+(e.typ==="in"?parseFloat(e.amount||0):-parseFloat(e.amount||0));},0);
+}
 /* A CC expense posts as BOTH a S.cc record (for card balance tracking) and a linked
    S.cb cashbook entry (for the ledger) — see the CC Add Expense flow. If a director
    later rejects that cashbook entry (wrong amount, duplicate, mistaken account), the
@@ -1109,6 +1131,64 @@ function cBal(cid){
     return true;
   }).reduce(function(s,e){return s+(e.typ==="pay"?-parseFloat(e.amount||0):parseFloat(e.amount||0));},0);
 }
+/* Internal movements: both legs of a Give Cash or a Transfer Between Accounts share a
+   linkId (two cb rows). They move money inside the business, so they must not count as
+   income or expense in company-wide reports (they would inflate both sides). */
+/* ── Entry ordering: every statement sorts by entry date, then by time entered. A director can
+   nudge an entry up/down; this rewrites its date/created slot so the order (and every running
+   balance after it) is stored for real, not just on screen. No schema change needed. ── */
+function cmpEntry(a,b){var ad=a.date||"",bd=b.date||"";if(ad!==bd)return ad>bd?1:-1;var av=a.created||"",bv=b.created||"";return av>bv?1:(av<bv?-1:0);}
+var ORD_LK={cb:"r7_cb",bank:"r7_bk",cc:"r7_cc",ventry:"r7_ve",vouchers:"r7_vo",petty:"r7_pt",contrpay:"r7_cp"};
+function canReorder(){return ROLE_MAP[S.user]==="director"||S.user==="danish";}
+function moveEntry(sk,chrono,ci,delta){
+  var j=ci+delta;if(j<0||j>=chrono.length)return false;
+  var A=chrono[ci],B=chrono[j];if(!A||!B||!A.id||!B.id)return false;
+  var ta=Date.parse(A.created||""),tb=Date.parse(B.created||"");
+  var upA={},upB=null;
+  if((A.date||"")===(B.date||"")&&!isNaN(ta)&&!isNaN(tb)&&ta!==tb){upA.created=B.created;upB={created:A.created};}
+  else{
+    if((A.date||"")!==(B.date||"")){
+      if(typeof confirm==="function"&&!confirm("This will move the entry to "+(B.date||"that date")+". Continue?"))return false;
+      upA.date=B.date;
+    }
+    var base=isNaN(tb)?Date.now():tb;
+    upA.created=new Date(base+(delta<0?-1:1)).toISOString();
+  }
+  var lk=ORD_LK[sk];var changed=[];
+  S[sk]=S[sk].map(function(r){
+    if(r.id===A.id){var n=Object.assign({},r,upA);changed.push(n);return n;}
+    if(upB&&r.id===B.id){var n2=Object.assign({},r,upB);changed.push(n2);return n2;}
+    return r;
+  });
+  changed.forEach(function(r){svRow(sk,lk,r);});
+  if(upA.date&&A.linkId&&sk!=="cb"){
+    S.cb=S.cb.map(function(c){if(c.linkId===A.linkId){var n3=Object.assign({},c,{date:upA.date});svRow("cb","r7_cb",n3);return n3;}return c;});
+  }
+  addAudit("REORDER",sk+" entry moved "+(delta<0?"earlier":"later")+(upA.date?" (date set to "+upA.date+")":""));
+  return true;
+}
+/* ▲▼ (reorder) and 🗑 (delete) buttons for one statement row. chrono = rows oldest→newest,
+   ci = this row's index in it; desc=true when the table shows newest first. */
+function RowTools(sk,chrono,ci,opts){
+  opts=opts||{};var desc=!!opts.desc;var box=el("span",{style:{whiteSpace:"nowrap"}});
+  var row=chrono[ci];
+  var bs={background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"4px",padding:"2px 6px",cursor:"pointer",fontSize:"11px",marginRight:"3px"};
+  if(canReorder()&&chrono.length>1){
+    box.appendChild(el("button",{style:bs,title:"Move up",onClick:function(){if(moveEntry(sk,chrono,ci,desc?1:-1))render();}},"\u25B2"));
+    box.appendChild(el("button",{style:bs,title:"Move down",onClick:function(){if(moveEntry(sk,chrono,ci,desc?-1:1))render();}},"\u25BC"));
+  }
+  if(opts.del&&ROLE_MAP[S.user]==="director"&&row&&row.id){
+    var rid=row.id;
+    box.appendChild(el("button",{style:Object.assign({},bs,{background:"var(--neg2)",color:"var(--neg)",borderColor:"rgba(184,92,74,.25)"}),title:"Delete",onClick:function(){
+      if(!confirm("Delete this entry?"+(row.linkId?" Its linked entries will be removed too.":"")))return;
+      addAudit("DELETE_"+sk.toUpperCase(),(row.particulars||row.description||"")+" Rs "+(row.amount||row.debit||row.credit||0));
+      removeRow(sk,ORD_LK[sk],rid);toast("Deleted");render();}},"\uD83D\uDDD1"));
+  }
+  return box;
+}
+function linkCounts(){var c={};S.cb.forEach(function(e){if(e.linkId)c[e.linkId]=(c[e.linkId]||0)+1;});return c;}
+function isInternalMove(e,cnt){return e.account==="Cash Given"||e.account==="Cash Received"||e.subAccount==="CC Payment"||e.subAccount==="Cash Deposit"||(typeof BANKS!=="undefined"&&BANKS.some(function(b){return b.name===e.account;}))||!!(e.linkId&&cnt&&cnt[e.linkId]>=2);}
+function operatingPosted(){var cnt=linkCounts();return S.cb.filter(function(e){return e.status==="posted"&&!isInternalMove(e,cnt);});}
 function siteSpent(s){return accountLedger("site",s).debit;}
 function siteBudget(s){return(S.sites.find(function(x){return x.id===s;})||{budget:0}).budget||0;}
 function vBal(vid){var b=S.ventry.filter(function(e){return e.vid===vid&&e.type==="bill";}).reduce(function(s,e){return s+parseFloat(e.amount||0);},0);var p=S.ventry.filter(function(e){return e.vid===vid&&e.type==="pay";}).reduce(function(s,e){return s+parseFloat(e.amount||0);},0);return b-p;}
@@ -1739,7 +1819,8 @@ function startAutoSync(){
 
 /* ═══ BLOCK 5: LEDGER TABLE + LOGIN ═══ */
 
-function LedgerTable(rows,showPerson,canEditFn){
+function LedgerTable(rows,showPerson,canEditFn,desc){
+  desc=!!desc;
   if(!rows||!rows.length)return el("div",{style:{textAlign:"center",padding:"30px",color:"var(--ink4)",fontSize:"12px"}},"No entries");
   /* canEditFn may be passed as a plain boolean (legacy callers) meaning "everyone can
      edit every row here" (used for a director's own filtered/person view), or as a
@@ -1755,9 +1836,10 @@ function LedgerTable(rows,showPerson,canEditFn){
   /* Build export/print rows with a running balance computed in the exact same order
      the table itself renders — so CSV, Print, and the on-screen statement always show
      identical numbers in identical columns, never a mismatched subset. */
-  var runningBal=0;
+  var balArr=[];(function(){var seq=desc?rows.slice().reverse():rows;var b=0,tmp=[];seq.forEach(function(r){b+=parseFloat(r.credit||0)-parseFloat(r.debit||0);tmp.push(b);});balArr=desc?tmp.reverse():tmp;})();
+  var chronoRows=desc?rows.slice().reverse():rows;
   var exportRows=rows.map(function(r,i){
-    runningBal+=parseFloat(r.credit||0)-parseFloat(r.debit||0);
+    var runningBal=balArr[i];
     var row={"#":i+1,"Date":r.date||""};
     if(showPerson)row["Person"]=gU(r.person).name;
     row["CB#"]=r.cbNo||"";
@@ -1787,13 +1869,12 @@ function LedgerTable(rows,showPerson,canEditFn){
   w.appendChild(actRow);
   var thead=el("thead",{},el("tr",{}));
   var anyEditable=rows.some(function(r){return editCheck(r);});
-  var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Vendor/Contractor","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]);
+  var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Vendor/Contractor","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]).concat(canReorder()?["\u21C5"]:[]);
   cols.forEach(function(c){var thLabel=["Debit","Credit","Balance"].includes(c)?c+" (Rs)":c;var th=el("th",{},thLabel);if(["Debit","Credit","Balance","Qty"].includes(c))th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
   var tbody=el("tbody",{});
-  var bal=0;
   rows.forEach(function(r,i){
     var isCr=parseFloat(r.credit||0)>0&&!parseFloat(r.debit||0);
-    bal+=parseFloat(r.credit||0)-parseFloat(r.debit||0);
+    var bal=balArr[i];
     var tr=el("tr",{cls:isCr?"crow":"drow"});
     function td(v,s){var c=el("td",{});if(s)Object.assign(c.style,s);if(v&&typeof v==="object"&&v.nodeType)c.appendChild(v);else c.textContent=String(v==null?"":v);return c;}
     tr.appendChild(td(i+1,{color:"var(--ink4)",fontSize:"11px"}));
@@ -1824,6 +1905,7 @@ function LedgerTable(rows,showPerson,canEditFn){
       }
       tr.appendChild(ec);
     }
+    if(canReorder()){var mvc=el("td",{});mvc.appendChild(RowTools("cb",chronoRows,desc?rows.length-1-i:i,{desc:desc}));tr.appendChild(mvc);}
     tbody.appendChild(tr);
   });
   var wrap=el("div",{cls:"tbl-wrap"});wrap.appendChild(el("table",{},thead,tbody));w.appendChild(wrap);return w;
@@ -2016,25 +2098,70 @@ function rExecDash(){
   kpis.appendChild(totalTab(myCash<0?"My Cash Deficit":"My Cash",myCash,"Your cash in hand \u00b7 open ledger",function(){set({cbf:{lv:"byP",person:S.user,site:"",search:"",d1:"",d2:""},view:"ldg"});},sCash));
   kpis.appendChild(totalTab("Banks Total",bkTot,"All bank accounts \u00b7 open Bank",function(){set({view:"bank",tab:Object.assign({},S.tab,{bank:"ov"})});},sBank));
   kpis.appendChild(totalTab("Cash + Banks",cashTot+bkTot,"All staff cash + banks \u00b7 open Cash Flow",function(){set({view:"cashflow"});},sBoth));
-  w.appendChild(kpis);
-  var devCardTop=rDevRequestsCard();if(devCardTop)w.appendChild(devCardTop);
+  var WID={};
+  WID.tabs=function(){return kpis;};
+  WID.dev=function(){return rDevRequestsCard();};
 
   /* QUICK ACCESS — moved to TOP */
-  w.appendChild(el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"16px",fontWeight:"500",color:"var(--ink)",letterSpacing:".03em",margin:"0 0 10px"}},"Quick Access"));
+  var qTitle=el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"16px",fontWeight:"500",color:"var(--ink)",letterSpacing:".03em",margin:"0 0 10px"}},"Quick Access");
   var qg=el("div",{cls:"mc-grid",style:{marginBottom:"20px"}});
   [{id:"addCB",l:"New Entry",e:"\u2795"},{id:"accountsList",l:"Accounts",e:"\uD83D\uDCCB"},{id:"myLedger",l:"My Ledger",e:"\uD83D\uDCD2"},{id:"dirApp",l:"Approve",e:"✅"},{id:"ldg",l:"Ledger",e:"\u2261"},{id:"bank",l:"Bank",e:"\u2B1C"},{id:"cc",l:"Cards",e:"\u25A3"},{id:"ccExp",l:"Add CC Expense",e:"\uD83D\uDCB3"},{id:"constr",l:"Sites",e:"\u25EB"},{id:"mat",l:"Material",e:"\u2B21"},{id:"contr",l:"Contractors",e:"\u25C8"},{id:"vnd",l:"Vendors",e:"\u25CF"},{id:"doors",l:"Doors",e:"\u25AD"},{id:"hr",l:"HR",e:"\uD83D\uDC77"},{id:"bills",l:"Bills",e:"\uD83D\uDD14"},{id:"ai",l:"AI",e:"\u2746"}].forEach(function(m2){var mc=el("div",{cls:"mc",onClick:function(){if(m2.id==="myLedger"){set({cbf:{lv:"byP",person:S.user,site:"",search:"",d1:"",d2:""},view:"ldg"});}else if(m2.id==="ccExp"){S.fd.cc_exp_autocam=true;set({view:"cc",tab:Object.assign({},S.tab,{cc:"exp"})});}else{set({view:m2.id});}}});mc.appendChild(el("div",{cls:"mc-icon"},m2.e));mc.appendChild(el("div",{cls:"mc-label"},m2.l));qg.appendChild(mc);});
-  w.appendChild(qg);
+  WID.quick=function(){var qb=dv({});qb.appendChild(qTitle);qb.appendChild(qg);return qb;};
+  WID.pending=function(){return null;};
 
   /* PENDING ACTIONS */
   if(aw>0||S.esc.length>0){
     var appCard=Card("Pending Actions",el("span",{cls:"badge br"},(aw+S.esc.length)+" items"));
     var appCB=appCard.querySelector(".cb");
     [{icon:"🚨",text:S.esc.length+" escalation(s)",view:"dirApp",cnt:S.esc.length},{icon:"⏳",text:aw+" entries awaiting",view:"dirApp",cnt:aw}].forEach(function(item){if(!item.cnt)return;var row=dv({display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid var(--s2)",cursor:"pointer"},dv({display:"flex",alignItems:"center",gap:"7px",fontSize:"12px"},el("span",{},item.icon),el("span",{style:{color:"var(--ink2)"}},item.text)),el("span",{style:{fontSize:"10px",color:"var(--ink4)",letterSpacing:".08em",textTransform:"uppercase"}},"Review \u2192"));row.addEventListener("click",function(){set({view:item.view});});appCB.appendChild(row);});
-    w.appendChild(appCard);
+    WID.pending=function(){return appCard;};
   }
-
+  /* ── Optional widgets a director can switch on from "Customize" ── */
+  function statCard(title,value,sub,clr,onTap){var c=Card(title);var b=c.querySelector(".cb");b.appendChild(el("div",{cls:"plainnum",style:{fontSize:"26px",color:clr||"var(--ink)"}},value));if(sub)b.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)",marginTop:"4px"}},sub));if(onTap){c.style.cursor="pointer";c.addEventListener("click",onTap);}return c;}
+  var opM=operatingPosted().filter(function(e){return (e.date||"").startsWith(m);});
+  var opDr=opM.reduce(function(s,e){return s+parseFloat(e.debit||0);},0),opCr=opM.reduce(function(s,e){return s+parseFloat(e.credit||0);},0);
+  WID.payables=function(){return statCard("Payables",Rs(totPay),"Owed to vendors and contractors","var(--neg)");};
+  WID.cc=function(){return statCard("Credit Cards Outstanding",Rs(ccOw),"Both cards","var(--neg)",function(){set({view:"bank",tab:Object.assign({},S.tab,{bank:"ov"})});});};
+  WID.mSpend=function(){return statCard("Spending \u2014 "+m,Rs(opDr),"Operating expenses this month (internal transfers excluded)","var(--neg)",function(){set({view:"pl"});});};
+  WID.mIn=function(){return statCard("Receipts \u2014 "+m,Rs(opCr),"Operating income this month (internal transfers excluded)","var(--pos)",function(){set({view:"pl"});});};
+  WID.sites=function(){var c=Card("Site Spending");var b=c.querySelector(".cb");var arr=effectiveSites().map(function(x){return{n:x,v:siteSpent(x)};}).filter(function(x){return x.v>0;}).sort(function(a,b2){return b2.v-a.v;}).slice(0,6);if(!arr.length)b.appendChild(el("div",{style:{color:"var(--ink4)",fontSize:"12px"}},"No site spending yet"));arr.forEach(function(x){b.appendChild(dv({display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid var(--s2)",fontSize:"13px"},el("span",{},x.n),el("span",{style:{fontWeight:"600"}},Rs(x.v))));});return c;};
+  WID.cashTeam=function(){var c=Card("Team Cash Positions");var b=c.querySelector(".cb");b.appendChild(dv({display:"flex",justifyContent:"space-between",padding:"4px 0 10px",fontWeight:"700"},el("span",{},"Total"),el("span",{},Rs(cashTot))));U.forEach(function(u){var v=pBal(u.id);if(!v)return;var r=dv({display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid var(--s2)",fontSize:"13px",cursor:"pointer"},el("span",{},u.name),el("span",{style:{fontWeight:"600",color:v<0?"var(--neg)":"var(--pos)"}},Rs(v)));r.addEventListener("click",function(){set({cbf:{lv:"byP",person:u.id,site:"",search:"",d1:"",d2:""},view:"ldg"});});b.appendChild(r);});return c;};
+  WID.comm=function(){var due=0,paid=0;S.comDeals.forEach(function(d){due+=parseFloat(d.commission||0);});S.comPay.forEach(function(d){paid+=parseFloat(d.amount||0);});return statCard("Sales Commission Payable",Rs(due-paid),"Earned "+Rs(due)+" \u00b7 Paid "+Rs(paid),due-paid>0?"var(--neg)":"var(--pos)",function(){set({view:"hr",tab:Object.assign({},S.tab,{hr:"com"})});});};
+  WID.sal=function(){return salaryMonthEndCard();};
+  var CATALOG=[["tabs","Cash, Banks & Total tabs",true],["dev","Device approvals",true],["quick","Quick Access shortcuts",true],["pending","Pending actions",true],["cashTeam","Team cash positions",false],["payables","Payables",false],["cc","Credit cards outstanding",false],["mSpend","This month spending",false],["mIn","This month receipts",false],["sites","Site spending (top 6)",false],["comm","Sales commission payable",false],["sal","Salaries this month",false]];
+  var cfg=dashCfgLoad(CATALOG);var editing=!!S.tab.dashEdit;
+  var cbar=dv({display:"flex",justifyContent:"flex-end",gap:"8px",margin:"0 0 10px"});
+  cbar.appendChild(btn(editing?"Done":"\u2699 Customize dashboard",function(){set({tab:Object.assign({},S.tab,{dashEdit:!editing})});},"btn-o btn-sm"));
+  w.appendChild(cbar);
+  if(editing){
+    var ec=Card("Customize your dashboard",el("span",{cls:"badge bb"},"This device"));var eb=ec.querySelector(".cb");
+    eb.appendChild(el("div",{style:{fontSize:"12px",color:"var(--ink3)",marginBottom:"8px"}},"Choose what shows on your dashboard and in what order."));
+    cfg.order.forEach(function(id,i){
+      var meta=CATALOG.find(function(x){return x[0]===id;});if(!meta)return;
+      var on=!!cfg.on[id];
+      var row=dv({display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:"1px solid var(--s2)",gap:"8px"});
+      row.appendChild(el("span",{style:{fontSize:"13px",opacity:on?"1":".55"}},meta[1]));
+      var ctl=dv({display:"flex",gap:"6px"});
+      ctl.appendChild(btn(on?"Shown":"Hidden",function(){cfg.on[id]=!on;dashCfgSave(cfg);render();},on?"btn-g btn-sm":"btn-o btn-sm"));
+      ctl.appendChild(btn("\u25B2",function(){if(i<1)return;var t=cfg.order[i-1];cfg.order[i-1]=cfg.order[i];cfg.order[i]=t;dashCfgSave(cfg);render();},"btn-o btn-sm"));
+      ctl.appendChild(btn("\u25BC",function(){if(i>=cfg.order.length-1)return;var t=cfg.order[i+1];cfg.order[i+1]=cfg.order[i];cfg.order[i]=t;dashCfgSave(cfg);render();},"btn-o btn-sm"));
+      row.appendChild(ctl);eb.appendChild(row);
+    });
+    eb.appendChild(btn("Reset to default",function(){try{localStorage.removeItem("royal_dash_"+S.user);}catch(e){}render();},"btn-o btn-sm"));
+    w.appendChild(ec);
+  }
+  cfg.order.forEach(function(id){if(!cfg.on[id]||!WID[id])return;var node=null;try{node=WID[id]();}catch(e){console.warn("widget",id,e);}if(node){node.style.marginBottom=node.style.marginBottom||"14px";w.appendChild(node);}});
   return w;
 }
+function dashCfgLoad(catalog){
+  var saved=null;try{saved=JSON.parse(localStorage.getItem("royal_dash_"+S.user)||"null");}catch(e){}
+  var order=[],on={};
+  if(saved&&saved.order){saved.order.forEach(function(id){if(catalog.some(function(c){return c[0]===id;})&&order.indexOf(id)<0)order.push(id);});on=Object.assign({},saved.on||{});}
+  catalog.forEach(function(c){if(order.indexOf(c[0])<0){order.push(c[0]);if(!(c[0] in on))on[c[0]]=c[2];}});
+  return {order:order,on:on};
+}
+function dashCfgSave(cfg){try{localStorage.setItem("royal_dash_"+S.user,JSON.stringify(cfg));}catch(e){}}
+
 
 function rStaffDash(){
   var u=gU(S.user);var bal=pBalProvisional(S.user);var isUr=isUrdu();
@@ -2148,7 +2275,7 @@ function rMyEntries(){
      Rejected entries are NOT part of the running balance (they are not a real
      transaction until fixed and resubmitted) — shown separately below with a
      Fix & Resubmit action instead. */
-  var inBook=allMine.filter(function(e){return e.status!=="rejected";}).sort(function(a,b){var av=a.created||a.date||"";var bv=b.created||b.date||"";return av>bv?1:-1;});
+  var inBook=allMine.filter(function(e){return e.status!=="rejected";}).sort(cmpEntry);
   var rejected=allMine.filter(function(e){return e.status==="rejected";}).sort(function(a,b){return b.created>a.created?1:-1;});
   var w=el("div",{});
   w.appendChild(el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"500",color:"var(--ink)",letterSpacing:".03em",marginBottom:"14px"}},"My Cash Book"));
@@ -2222,7 +2349,7 @@ function rAddCB(){
   if(canUrdu())w.appendChild(LangToggle());
   if(isDir)w.appendChild(el("div",{cls:"al-b"},"Director entry — posts directly to ledger"));
 
-  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}];
+  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"take",l:isUr?"کسی سے نقد رقم لیں":"Take Cash from Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}];
   var onType=function(v){
     if(v==="chq"||v==="dep"||v==="bankxfer"){set({view:"bank",tab:Object.assign({},S.tab,{bank:v==="chq"?"chq":v==="dep"?"dep":"xfer"})});return;}
     fd.mode=v;render();
@@ -2318,6 +2445,33 @@ function rAddCB(){
     return Card(isUr?"نئی اندراج":"New Cash Entry",null,w);
   }
 
+  if(fd.mode==="take"){
+    var isDirTake=ROLE_MAP[S.user]==="director"||S.user==="danish";
+    w.appendChild(el("div",{cls:isDirTake?"al-g":"al-b"},isDirTake?"This posts immediately. The amount is deducted from the other person's cash and added to yours, as one linked entry.":"The amount is deducted from the other person's cash and added to yours once a director approves it."));
+    var takeFg=el("div",{cls:"fg"});
+    takeFg.appendChild(Fld("Date",Inp(fd.date,function(v){fd.date=v;},"date")));
+    takeFg.appendChild(Fld("Take From",Sel(fd.takeFrom||"",function(v){fd.takeFrom=v;render();},U.filter(function(u){return u.id!==S.user;}).map(function(u){return{v:u.id,l:u.name+" — "+u.role};}))));
+    takeFg.appendChild(Fld("Amount (Rs)",Inp(fd.credit,function(v){fd.credit=v;},"number","0")));
+    w.appendChild(takeFg);
+    if(fd.takeFrom)w.appendChild(el("div",{cls:"al-b"},gU(fd.takeFrom).name+"'s cash in hand: "+Rs(pBal(fd.takeFrom))));
+    w.appendChild(Fld("Reason (optional)",TA(fd.part,function(v){fd.part=v;},2,"e.g. Returned unused site cash")));
+    w.appendChild(btn("Take Cash",async function(){
+      if(!fd.takeFrom){toast("Select who to take cash from",true);return;}
+      if(!fd.credit||!parseFloat(fd.credit)){toast("Enter amount",true);return;}
+      var tAmt=parseFloat(fd.credit);var tDate=fd.date||today();var tFrom=fd.takeFrom;
+      var fromName=gU(tFrom).name;var meName=gU(S.user).name;var tReason=fd.part||"";
+      var tNo=nCBNo();var tLink=uid();var tStatus=isDirTake?"posted":"awaiting_approval";
+      var outRow={id:uid(),person:tFrom,date:tDate,account:"Cash Given",subAccount:"",area:"",qty:"",billNo:"",particulars:(tReason?tReason+" — ":"")+"Cash taken by "+meName,particularsUr:"",debit:tAmt,credit:0,status:tStatus,bill_photo:"",filed:true,rejection:"",cbNo:tNo,siteNo:"",linkId:tLink,created:now2(),approvedBy:isDirTake?S.user:"",editedBy:"",editedAt:""};
+      var inRow={id:uid(),person:S.user,date:tDate,account:"Cash Received",subAccount:"",area:"",qty:"",billNo:"",particulars:(tReason?tReason+" — ":"")+"Cash taken from "+fromName,particularsUr:"",debit:0,credit:tAmt,status:tStatus,bill_photo:"",filed:true,rejection:"",cbNo:tNo,siteNo:"",linkId:tLink,created:now2(),approvedBy:isDirTake?S.user:"",editedBy:"",editedAt:""};
+      S.cb=[...S.cb,outRow,inRow];svRow("cb","r7_cb",outRow);svRow("cb","r7_cb",inRow);
+      addAudit("TAKE_CASH",meName+" \u2190 "+fromName+" Rs "+tAmt);
+      S.fd[FID]={mode:"take",date:today(),account:"",sub:"",area:"",qty:"",rate:"",vendor:"",billNo:"",part:"",partUr:"",debit:"",credit:"",giveTo:"",takeFrom:"",_fix:null};
+      toast(isDirTake?"Cash taken from "+fromName:"Sent for approval");
+      set({view:isDir?"ldg":"myE"});
+    },"btn-g btn-full"));
+    return Card("New Cash Entry",null,w);
+  }
+
   var dlAcc=el("datalist",{id:"dl_cb_acc"});effectiveAccounts().forEach(function(a){dlAcc.appendChild(el("option",{value:a}));});
   /* Sub Account suggestions depend on which main Account is selected — Office Exp
      gets its own specific list (phones, vehicles, staff salaries) instead of the
@@ -2403,8 +2557,8 @@ function rAddCB(){
       /* Vendor/Contractor is one merged directory now — a name typed here that isn't
          already a known contractor gets added there too, so it's visible from both
          the Vendors list and the Contractors list without a second manual entry. */
-      if(!S.contractors.find(function(c){return c.name.toLowerCase()===vendorTrimmed.toLowerCase();})){
-        var newContrAuto={id:uid(),name:vendorTrimmed,site:fd.account&&CSITES.includes(fd.account)?fd.account:CSITES[0],contact:"",value:0,stage:"Mobilization",schedule:[],notes:"Auto-added from a cash entry",created:now2()};
+      if(fd.account&&CSITES.includes(fd.account)&&!S.contractors.find(function(c){return c.name.toLowerCase()===vendorTrimmed.toLowerCase();})){
+        var newContrAuto={id:uid(),name:vendorTrimmed,site:fd.account,contact:"",value:0,stage:"Mobilization",schedule:[],notes:"Auto-added from a cash entry",created:now2()};
         S.contractors=[...S.contractors,newContrAuto];
         svRow("contractors","r7_co",newContrAuto);
       }
@@ -2441,14 +2595,14 @@ function rDirApp(){
     var sb3=dv({background:"var(--g4)",border:"1px solid rgba(143,133,118,.2)",borderRadius:"8px",padding:"14px",marginBottom:"14px"});
     sb3.appendChild(el("div",{style:{fontWeight:"700",color:"var(--g)",marginBottom:"10px",fontFamily:"Inter,sans-serif",fontSize:"16px"}},awaiting.length+" entries reviewed by Danish"));
     sb3.appendChild(el("div",{cls:"kgrid",style:{gridTemplateColumns:"1fr 1fr",marginBottom:"10px"}},KPIsm("Total Debit",totDr,"var(--neg)"),KPIsm("Total Credit",totCr,"var(--pos)")));
-    sb3.appendChild(btn("Approve All & Post",function(){S.cb=S.cb.map(function(e){return e.status==="awaiting_approval"?Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()}):e;});svCB();addAudit("APPROVE_ALL",awaiting.length);toast("All posted");render();},"btn-g btn-full"));
+    sb3.appendChild(btn("Approve All & Post",function(){var changedRows=[];S.cb=S.cb.map(function(e){if(e.status==="awaiting_approval"){var ne=Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()});changedRows.push(ne);return ne;}return e;});changedRows.forEach(function(r){svRow("cb","r7_cb",r);});addAudit("APPROVE_ALL",awaiting.length);toast("All posted");render();},"btn-g btn-full"));
     w.appendChild(sb3);
     awaiting.forEach(function(r){var u2=gU(r.person);var isCr=parseFloat(r.credit||0)>0&&!parseFloat(r.debit||0);var note3="";var vc2=el("div",{cls:"vc"});vc2.appendChild(dv({display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px",paddingBottom:"9px",borderBottom:"1px solid var(--bd)",gap:"8px",flexWrap:"wrap"},dv({display:"flex",gap:"9px",alignItems:"center"},Avatar(r.person,30),el("div",{},el("div",{style:{fontWeight:"700",fontSize:"13px"}},(r.account||"")+(r.subAccount?" / "+r.subAccount:"")),dv({display:"flex",gap:"7px",marginTop:"3px",alignItems:"center",flexWrap:"wrap"},r.cbNo?el("span",{style:{fontSize:"10px",fontWeight:"700",color:"var(--g)",background:"var(--g4)",borderRadius:"3px",padding:"1px 6px"}},r.cbNo):null,el("span",{style:{fontSize:"11px",color:"var(--ink4)"}},u2.name+" \u00b7 "+(r.date||""))))),el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"600",color:isCr?"var(--pos)":"var(--neg)"}},(isCr?"+":"-")+Rs(isCr?r.credit:r.debit))));vc2.appendChild(el("div",{style:{fontSize:"12px",color:"var(--ink2)",padding:"8px 10px",background:"var(--s2)",borderRadius:"6px",marginBottom:"6px"}},r.particulars||""));if(r.particularsUr)vc2.appendChild(el("div",{cls:"ur",style:{padding:"8px",background:"rgba(74,127,165,.08)",borderRadius:"5px",marginBottom:"10px",border:"1px solid rgba(74,127,165,.15)",fontSize:"13px"}},r.particularsUr));if(r.bill_photo){var iw2=dv({marginBottom:"10px",borderRadius:"7px",overflow:"hidden",border:"1px solid var(--bd)",cursor:"pointer"});iw2.appendChild(el("img",{src:r.bill_photo,style:{width:"100%",maxHeight:"150px",objectFit:"cover",display:"block"}}));iw2.addEventListener("click",function(){window.open(r.bill_photo,"_blank");});vc2.appendChild(iw2);}vc2.appendChild(el("div",{style:{fontSize:"12px",fontWeight:"500",marginBottom:"9px",color:r.filed?"var(--pos)":"var(--neg)"}},r.filed?"Bill filed by Danish":"Bill NOT filed yet"));var nta2=TA("",function(v){note3=v;},1,"Note...");nta2.style.marginBottom="8px";vc2.appendChild(nta2);var btns6=dv({display:"flex",gap:"7px",flexWrap:"wrap"});var rid2=r.id;
 btns6.appendChild(btn("Edit & Post",function(){
   S.fd["dir_edit"]={_id:rid2,date:r.date||"",account:r.account||"",sub:r.subAccount||"",area:r.area||"",qty:r.qty||"",billNo:r.billNo||"",vendorName:r.vendorName||"",part:r.particulars||"",partUr:r.particularsUr||"",debit:r.debit||"",credit:r.credit||"",_postOnSave:true};
   set({view:"dirEdit"});
 },"btn-o btn-sm"));
-btns6.appendChild(btn("Post",function(){S.cb=S.cb.map(function(e){return e.id===rid2?Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()}):e;});var updated=S.cb.find(function(e){return e.id===rid2;});svRow("cb","r7_cb",updated);addAudit("DIRECTOR_APPROVE","CB#"+r.cbNo);toast("Posted");render();},"btn-pos btn-sm"));btns6.appendChild(btn("Return",function(){if(!note3.trim()){toast("Enter reason",true);return;}S.cb=S.cb.map(function(e){return e.id===rid2?Object.assign({},e,{status:"rejected",rejection:"[Director] "+note3}):e;});var updated=S.cb.find(function(e){return e.id===rid2;});svRow("cb","r7_cb",updated);addAudit("DIRECTOR_REJECT","CB#"+r.cbNo);toast("Returned");render();},"btn-neg btn-sm"));vc2.appendChild(btns6);w.appendChild(vc2);});
+btns6.appendChild(btn("Post",function(){var chP=[];S.cb=S.cb.map(function(e){if(e.id===rid2||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var nP=Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()});chP.push(nP);return nP;}return e;});chP.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_APPROVE","CB#"+r.cbNo);toast("Posted");render();},"btn-pos btn-sm"));btns6.appendChild(btn("Return",function(){if(!note3.trim()){toast("Enter reason",true);return;}var chR=[];S.cb=S.cb.map(function(e){if(e.id===rid2||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var nR=Object.assign({},e,{status:"rejected",rejection:"[Director] "+note3});chR.push(nR);return nR;}return e;});chR.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_REJECT","CB#"+r.cbNo);toast("Returned");render();},"btn-neg btn-sm"));vc2.appendChild(btns6);w.appendChild(vc2);});
   }
 
   /* ATTENDANCE REVIEW — staff self-mark Present/Absent; a director confirms or overrides
@@ -2512,10 +2666,8 @@ function rLedger(){
     if(cf.d1&&(e.date||"")<cf.d1)return false;
     if(cf.d2&&(e.date||"")>cf.d2)return false;
     return true;
-  }).sort(function(a,b){
-    var av=a.created||a.date||"";var bv=b.created||b.date||"";
-    return sortDir==="oldest"?(av>bv?1:-1):(av<bv?1:-1);
-  });
+  }).sort(function(a,b){return sortDir==="oldest"?cmpEntry(a,b):cmpEntry(b,a);});
+  var isDescL=sortDir!=="oldest";
   var w=el("div",{});
   w.appendChild(Tabs([{id:"journal",l:"General Journal"},{id:"byP",l:"By Person"},{id:"byS",l:"By Site"}],cf.lv||"journal",function(id){set({cbf:Object.assign({},cf,{lv:id})});}));
   var fb=dv({display:"flex",gap:"8px",flexWrap:"wrap",marginBottom:"14px",alignItems:"center"});
@@ -2528,9 +2680,9 @@ function rLedger(){
   if(cf.person||cf.site||cf.search||cf.d1||cf.d2)fb.appendChild(btn("Clear",function(){set({cbf:{lv:cf.lv||"journal",sort:sortDir}});},"btn-o btn-sm"));
   if(isDir)fb.appendChild(btn("+ New Entry",function(){set({view:"addCB"});},"btn-g btn-sm"));
   w.appendChild(fb);
-  if(lv==="byP"){U.forEach(function(u){if(!canSeePerson(S.user,u.id))return;var mine=posted.filter(function(e){return e.person===u.id;});if(!mine.length)return;var bal=mine.reduce(function(s,e){return s+parseFloat(e.credit||0)-parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge "+(bal>=0?"bg":"br")},(bal>=0?"In Hand: ":"Shortfall: ")+Rs(Math.abs(bal)));w.appendChild(Card(u.name,bb,LedgerTable(mine,false,canEditRow)));});}
-  else if(lv==="byS"){SITES.filter(function(s){return s!=="W-93";}).forEach(function(site){var rows=posted.filter(function(e){return e.account===site||e.subAccount===site;});if(!rows.length)return;var tot=rows.reduce(function(s,e){return s+parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge bgold"},"Spent: "+Rs(tot));w.appendChild(Card(site,bb,LedgerTable(rows,true,canEditRow)));});}
-  else w.appendChild(LedgerTable(posted,true,canEditRow));
+  if(lv==="byP"){U.forEach(function(u){if(!canSeePerson(S.user,u.id))return;var mine=posted.filter(function(e){return e.person===u.id;});if(!mine.length)return;var bal=mine.reduce(function(s,e){return s+parseFloat(e.credit||0)-parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge "+(bal>=0?"bg":"br")},(bal>=0?"In Hand: ":"Shortfall: ")+Rs(Math.abs(bal)));w.appendChild(Card(u.name,bb,LedgerTable(mine,false,canEditRow,isDescL)));});}
+  else if(lv==="byS"){SITES.filter(function(s){return s!=="W-93";}).forEach(function(site){var rows=posted.filter(function(e){return e.account===site||e.subAccount===site;});if(!rows.length)return;var tot=rows.reduce(function(s,e){return s+parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge bgold"},"Spent: "+Rs(tot));w.appendChild(Card(site,bb,LedgerTable(rows,true,canEditRow,isDescL)));});}
+  else w.appendChild(LedgerTable(posted,true,canEditRow,isDescL));
   return w;
 }
 
@@ -2663,7 +2815,7 @@ function rTrial(){
 }
 
 function rPL(){
-  var posted=S.cb.filter(function(e){return e.status==="posted";});
+  var posted=operatingPosted();
   var w=el("div",{});
   w.appendChild(Tabs([{id:"monthly",l:"Monthly"},{id:"sites",l:"By Site"},{id:"ytd",l:"Year to Date"}],S.plTab||"monthly",function(id){set({plTab:id});}));
   var tab=S.plTab||"monthly";var cur=curMonth();
@@ -2680,7 +2832,7 @@ function rPL(){
 }
 
 function rCashFlow(){
-  var posted=S.cb.filter(function(e){return e.status==="posted";});
+  var posted=operatingPosted();
   var cashTot=U.reduce(function(s,u){return s+pBal(u.id);},0);var bkTot=BANKS.reduce(function(s,b){return s+bBal(b.id);},0);
   var totPay=totalPayables();var ccOw=CARDS.reduce(function(s,c){return s+Math.max(0,cBal(c.id));},0);
   var totSal=SAL_LIST.reduce(function(s,r){return s+r.m;},0);var totObl=totPay+ccOw+totSal;var totLiq=cashTot+bkTot;
@@ -2719,7 +2871,7 @@ function rBank(){
       backRowBk.addEventListener("click",function(){set({tab:Object.assign({},S.tab,{bankOvSel:""})});});
       w.appendChild(backRowBk);
       w.appendChild(el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"600",marginBottom:"14px"}},bkInfo.name+" — Statement"));
-      var bankRows=S.bank.filter(function(r){return r.bid===selectedBank;}).sort(function(a,b){var av=a.created||a.date||"";var bv=b.created||b.date||"";return av>bv?1:-1;});
+      var bankRows=S.bank.filter(function(r){return r.bid===selectedBank;}).sort(cmpEntry);
       if(!bankRows.length){w.appendChild(el("div",{style:{textAlign:"center",padding:"24px",color:"var(--ink4)"}},"No transactions for this bank yet"));return w;}
       var bTotDr=bankRows.reduce(function(s,r){return s+(r.typ!=="in"?parseFloat(r.amount||0):0);},0);
       var bTotCr=bankRows.reduce(function(s,r){return s+(r.typ==="in"?parseFloat(r.amount||0):0);},0);
@@ -2727,7 +2879,7 @@ function rBank(){
          internally then reversed to match the display order — so the downloaded file
          reads the same as what's actually visible, not a different sort order. */
       var exportRunBal=0;
-      var exportChrono=bankRows.slice().reverse();
+      var exportChrono=bankRows.slice();
       var exportRows=exportChrono.map(function(r){exportRunBal+=(r.typ==="in"?parseFloat(r.amount||0):-parseFloat(r.amount||0));var la=linkedAcct(r.linkId);return{Date:r.date||"",Account:la.account,"Sub Account":la.subAccount,Particulars:r.particulars||"",Debit:r.typ!=="in"?r.amount:"",Credit:r.typ==="in"?r.amount:"",Balance:exportRunBal,"Bill Photo":r.bill_photo||""};}).reverse();
       var exportBtnRow=dv({display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"10px"});
       exportBtnRow.appendChild(xlsxBtn(exportRows,bkInfo.name.replace(/\s+/g,"_")+"_statement.xlsx","Download Excel",bkInfo.name));
@@ -2741,10 +2893,10 @@ function rBank(){
       var runBal=0;
       /* Build running balance oldest-first, then render newest-first to match how the
          rest of the app displays statements, without breaking the actual running math. */
-      var chronological=bankRows.slice().reverse();
+      var chronological=bankRows.slice();
       var balances=[];
       chronological.forEach(function(r){runBal+=(r.typ==="in"?parseFloat(r.amount||0):-parseFloat(r.amount||0));balances.push(runBal);});
-      for(var bi=chronological.length-1;bi>=0;bi--){
+      for(var bi=0;bi<chronological.length;bi++){
         var r=chronological[bi];var rb=balances[bi];var la=linkedAcct(r.linkId);
         var tr=el("tr",{});
         tr.appendChild(el("td",{style:{fontSize:"12px",whiteSpace:"nowrap"}},r.date||""));
@@ -2761,6 +2913,7 @@ function rBank(){
         if(isDirEt&&!r.linkId){
           editTd.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"4px",padding:"3px 7px",cursor:"pointer",fontSize:"11px"},onClick:function(row){return function(){S.fd["edit_txn"]={_kind:"bank",id:row.id,date:row.date||"",amount:row.amount||"",particulars:row.particulars||""};set({view:"editTxn"});};}(r)},"\u270F"));
         }
+        editTd.appendChild(RowTools("bank",chronological,bi,{del:true}));
         tr.appendChild(editTd);
         stmtTbody.appendChild(tr);
       }
@@ -2793,9 +2946,34 @@ function rBank(){
     w.appendChild(el("div",{style:{height:"8px"}}));
     if(fd.recipType==="staff"){w.appendChild(Fld("Staff Member",Sel(fd.recipUser,function(v){fd.recipUser=v;},U.filter(function(u){return ROLE_MAP[u.id]==="staff";}).map(function(u){return{v:u.id,l:u.name+" — "+u.role};}))));w.appendChild(el("div",{cls:"al-b",style:{marginTop:"8px"}},"Cheque credits to staff member's cash balance"));}
     else{w.appendChild(el("div",{cls:"al-w"},"Cheque posts as direct expense in general journal."));var dlCA=el("datalist",{id:"dl_chq_a"});effectiveAccounts().forEach(function(a){dlCA.appendChild(el("option",{value:a}));});w.appendChild(dlCA);var dlCS=el("datalist",{id:"dl_chq_s"});effectiveSubs().forEach(function(s){dlCS.appendChild(el("option",{value:s}));});w.appendChild(dlCS);var fg3=el("div",{cls:"fg",style:{marginTop:"8px"}});fg3.appendChild(Fld("Recipient Name",Inp(fd.recipName,function(v){fd.recipName=v;},"text","Full name / company")));fg3.appendChild(Fld("Account",Inp(fd.account,function(v){fd.account=v;},"text","Account","dl_chq_a")));fg3.appendChild(Fld("Sub Account",Inp(fd.sub,function(v){fd.sub=v;},"text","Sub Account","dl_chq_s")));w.appendChild(fg3);w.appendChild(Fld("Description",TA(fd.particulars,function(v){fd.particulars=v;},2,"Purpose...")));}
-    w.appendChild(btn("Issue Cheque",async function(){if(!fd.amount||!parseFloat(fd.amount)){toast("Enter amount",true);return;}if(fd.recipType==="staff"&&!fd.recipUser){toast("Select staff member",true);return;}if(fd.recipType==="others"&&(!fd.recipName.trim()||!fd.account||!fd.particulars.trim())){toast("Fill all fields",true);return;}var bkName=(BANKS.find(function(b){return b.id===fd.bid;})||{name:fd.bid}).name;var chqLinkId=fd.recipType==="staff"?uid():null;var chqPh=S.photo[FID]||{};var chqPhotoUrl="";if(chqPh.b64){toast("Saving photo...",false,2500);chqPhotoUrl=await sbUploadPhoto(chqPh.b64,chqPh.mime,"cheque");if(!chqPhotoUrl)toast("Photo could not be saved — issuing without it",true,3500);}var newBankTxn={id:uid(),bid:fd.bid,typ:"out",amount:parseFloat(fd.amount),particulars:fd.recipType==="staff"?"Cheque to "+gU(fd.recipUser).name:fd.particulars+" — "+fd.recipName,chqNo:chqNo,date:fd.date||today(),linkId:chqLinkId,bill_photo:chqPhotoUrl||"",created:now2()};S.bank=[...S.bank,newBankTxn];svRow("bank","r7_bk",newBankTxn);if(fd.recipType==="staff"){var newCb={id:uid(),person:fd.recipUser,date:fd.date||today(),account:bkName,subAccount:"Cheque #"+chqNo,area:"",qty:"",billNo:chqNo,particulars:"Cheque #"+chqNo+" from "+bkName,particularsUr:"",debit:0,credit:parseFloat(fd.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",linkId:chqLinkId,bill_photo:chqPhotoUrl||"",created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};S.cb=[...S.cb,newCb];svRow("cb","r7_cb",newCb);}else{var newCb2={id:uid(),person:S.user,date:fd.date||today(),account:fd.account,subAccount:fd.sub,area:"",qty:"",billNo:chqNo,particulars:fd.particulars+" — Cheque #"+chqNo+" to "+fd.recipName+" via "+bkName,particularsUr:"",debit:parseFloat(fd.amount),credit:0,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd.account&&CSITES.includes(fd.account)?nSNo(fd.account):"",bill_photo:chqPhotoUrl||"",created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};S.cb=[...S.cb,newCb2];svRow("cb","r7_cb",newCb2);}addAudit("CHEQUE","CHQ#"+chqNo+" Rs "+Rs(fd.amount));S.fd[FID]={bid:"hs",recipType:"staff",recipUser:"",recipName:"",account:"",sub:"",particulars:"",amount:"",date:today()};delete S.photo[FID];toast("Cheque #"+chqNo+" issued");render();},"btn-g btn-full"));
+    w.appendChild(btn("Issue Cheque",async function(){if(!fd.amount||!parseFloat(fd.amount)){toast("Enter amount",true);return;}if(fd.recipType==="staff"&&!fd.recipUser){toast("Select staff member",true);return;}if(fd.recipType==="others"&&(!fd.recipName.trim()||!fd.account||!fd.particulars.trim())){toast("Fill all fields",true);return;}var bkName=(BANKS.find(function(b){return b.id===fd.bid;})||{name:fd.bid}).name;var chqLinkId=uid();var chqPh=S.photo[FID]||{};var chqPhotoUrl="";if(chqPh.b64){toast("Saving photo...",false,2500);chqPhotoUrl=await sbUploadPhoto(chqPh.b64,chqPh.mime,"cheque");if(!chqPhotoUrl)toast("Photo could not be saved — issuing without it",true,3500);}var newBankTxn={id:uid(),bid:fd.bid,typ:"out",amount:parseFloat(fd.amount),particulars:fd.recipType==="staff"?"Cheque to "+gU(fd.recipUser).name:fd.particulars+" — "+fd.recipName,chqNo:chqNo,date:fd.date||today(),linkId:chqLinkId,bill_photo:chqPhotoUrl||"",created:now2()};S.bank=[...S.bank,newBankTxn];svRow("bank","r7_bk",newBankTxn);if(fd.recipType==="staff"){var newCb={id:uid(),person:fd.recipUser,date:fd.date||today(),account:bkName,subAccount:"Cheque #"+chqNo,area:"",qty:"",billNo:chqNo,particulars:"Cheque #"+chqNo+" from "+bkName,particularsUr:"",debit:0,credit:parseFloat(fd.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",linkId:chqLinkId,bill_photo:chqPhotoUrl||"",created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};S.cb=[...S.cb,newCb];svRow("cb","r7_cb",newCb);}else{var newCb2={id:uid(),person:S.user,date:fd.date||today(),account:fd.account,subAccount:fd.sub,area:"",qty:"",billNo:chqNo,particulars:fd.particulars+" — Cheque #"+chqNo+" to "+fd.recipName+" via "+bkName,particularsUr:"",debit:parseFloat(fd.amount),credit:0,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd.account&&CSITES.includes(fd.account)?nSNo(fd.account):"",linkId:chqLinkId,bill_photo:chqPhotoUrl||"",created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};S.cb=[...S.cb,newCb2];svRow("cb","r7_cb",newCb2);}addAudit("CHEQUE","CHQ#"+chqNo+" Rs "+Rs(fd.amount));S.fd[FID]={bid:"hs",recipType:"staff",recipUser:"",recipName:"",account:"",sub:"",particulars:"",amount:"",date:today()};delete S.photo[FID];toast("Cheque #"+chqNo+" issued");render();},"btn-g btn-full"));
   }
-  if(tab==="dep"){var FID2="bank_dep";if(!S.fd[FID2])S.fd[FID2]={bid:"hs",amount:"",date:today(),particulars:""};var fd2=S.fd[FID2];w.appendChild(PhotoZone(FID2,"Attach Deposit Slip (optional)"));var fg4=el("div",{cls:"fg"});fg4.appendChild(Fld("Bank",Sel(fd2.bid,function(v){fd2.bid=v;},[{v:"hs",l:"HS Meezan"},{v:"am",l:"Ahmad Meezan"},{v:"ra",l:"Rehan Alfalah"}])));fg4.appendChild(Fld("Amount (Rs)",Inp(fd2.amount,function(v){fd2.amount=v;},"number")));fg4.appendChild(Fld("Date",Inp(fd2.date,function(v){fd2.date=v;},"date")));w.appendChild(fg4);w.appendChild(Fld("Details",TA(fd2.particulars,function(v){fd2.particulars=v;},2,"")));w.appendChild(btn("Record Deposit",async function(){if(!fd2.amount){toast("Enter amount",true);return;}var depPh=S.photo[FID2]||{};var depPhotoUrl="";if(depPh.b64){toast("Saving photo...",false,2500);depPhotoUrl=await sbUploadPhoto(depPh.b64,depPh.mime,"deposit");if(!depPhotoUrl)toast("Photo could not be saved — recording without it",true,3500);}var newDep={id:uid(),bid:fd2.bid,typ:"in",amount:parseFloat(fd2.amount),particulars:fd2.particulars||"Deposit",date:fd2.date||today(),bill_photo:depPhotoUrl||"",created:now2()};S.bank=[...S.bank,newDep];svRow("bank","r7_bk",newDep);S.fd[FID2]={bid:"hs",amount:"",date:today(),particulars:""};delete S.photo[FID2];toast("Deposit recorded");render();},"btn-g btn-full"));}
+  if(tab==="dep"){var FID2="bank_dep";if(!S.fd[FID2])S.fd[FID2]={bid:"hs",amount:"",date:today(),particulars:"",from:S.user};var fd2=S.fd[FID2];if(!fd2.from)fd2.from=S.user;
+    w.appendChild(el("div",{cls:"al-b"},"A deposit is always made from someone's cash: that person's cash balance goes down and the selected bank goes up, as one linked entry."));
+    w.appendChild(PhotoZone(FID2,"Attach Deposit Slip (optional)"));var fg4=el("div",{cls:"fg"});
+    fg4.appendChild(Fld("Bank",Sel(fd2.bid,function(v){fd2.bid=v;},BANKS.map(function(b){return{v:b.id,l:b.name};}))));
+    fg4.appendChild(Fld("Cash deposited from (whose cash)",Sel(fd2.from,function(v){fd2.from=v;render();},U.filter(function(u){return u.id===S.user||canSeePerson(S.user,u.id);}).map(function(u){return{v:u.id,l:u.name+(u.id===S.user?" (me)":"")};}))));
+    fg4.appendChild(Fld("Amount (Rs)",Inp(fd2.amount,function(v){fd2.amount=v;},"number")));
+    fg4.appendChild(Fld("Date",Inp(fd2.date,function(v){fd2.date=v;},"date")));w.appendChild(fg4);
+    var depBalNow=pBal(fd2.from);
+    w.appendChild(el("div",{cls:parseFloat(fd2.amount||0)>depBalNow?"al-r":"al-b"},gU(fd2.from).name+"'s cash in hand: "+Rs(depBalNow)+(parseFloat(fd2.amount||0)>depBalNow?" — this deposit is more than the cash they hold; their balance will go negative.":"")));
+    w.appendChild(Fld("Details",TA(fd2.particulars,function(v){fd2.particulars=v;},2,"")));
+    w.appendChild(btn("Record Deposit",async function(){
+      if(!fd2.amount||!parseFloat(fd2.amount)){toast("Enter amount",true);return;}
+      var depPh=S.photo[FID2]||{};var depPhotoUrl="";
+      if(depPh.b64){toast("Saving photo...",false,2500);depPhotoUrl=await sbUploadPhoto(depPh.b64,depPh.mime,"deposit");if(!depPhotoUrl)toast("Photo could not be saved — recording without it",true,3500);}
+      var depAmt=parseFloat(fd2.amount);var depLink=uid();var depDate=fd2.date||today();
+      var depBank=BANKS.find(function(b){return b.id===fd2.bid;})||{name:fd2.bid};
+      var depPerson=fd2.from||S.user;var depPN=gU(depPerson).name;
+      var isDirDep=ROLE_MAP[S.user]==="director"||S.user==="danish";
+      var newDep={id:uid(),bid:fd2.bid,typ:"in",amount:depAmt,particulars:(fd2.particulars||"Deposit")+" — cash from "+depPN,date:depDate,bill_photo:depPhotoUrl||"",linkId:depLink,created:now2()};
+      var depCbNo=nCBNo();
+      var depCb={id:uid(),person:depPerson,date:depDate,account:depBank.name,subAccount:"Cash Deposit",area:"",qty:"",billNo:depCbNo,particulars:(fd2.particulars?fd2.particulars+" — ":"")+"Cash deposited in "+depBank.name,particularsUr:"",vendorName:"",debit:depAmt,credit:0,status:isDirDep?"posted":"awaiting_approval",bill_photo:depPhotoUrl||"",filed:true,rejection:"",cbNo:depCbNo,siteNo:"",linkId:depLink,created:now2(),approvedBy:isDirDep?S.user:"",editedBy:"",editedAt:""};
+      S.bank=[...S.bank,newDep];S.cb=[...S.cb,depCb];svRow("bank","r7_bk",newDep);svRow("cb","r7_cb",depCb);
+      addAudit("BANK_DEPOSIT",depPN+" \u2192 "+depBank.name+" Rs "+depAmt);
+      S.fd[FID2]={bid:fd2.bid,amount:"",date:today(),particulars:"",from:S.user};delete S.photo[FID2];
+      toast(isDirDep?"Deposit recorded":"Deposit recorded — awaiting approval");render();
+    },"btn-g btn-full"));}
   if(tab==="xfer"){
     var FID6="bank_xfer";if(!S.fd[FID6])S.fd[FID6]={bid:"hs",direction:"out",recipType:"staff",recipUser:"",recipName:"",account:"",sub:"",amount:"",date:today(),particulars:"",_aiDone:false};
     var fd6=S.fd[FID6];
@@ -2858,20 +3036,20 @@ function rBank(){
       var xph=S.photo[FID6]||{};
       var xferPhotoUrl="";
       if(xph.b64){toast("Saving screenshot...",false,2500);xferPhotoUrl=await sbUploadPhoto(xph.b64,xph.mime,"xfer");if(!xferPhotoUrl)toast("Screenshot could not be saved",true,3500);}
-      var xferLinkId=(fd6.direction==="out"&&fd6.recipType==="staff")?uid():null;
+      var xferLinkId=uid();
       var newXfer={id:uid(),bid:fd6.bid,typ:fd6.direction,amount:parseFloat(fd6.amount),particulars:(fd6.direction==="out"?(fd6.recipType==="staff"?"Transfer to "+gU(fd6.recipUser).name:fd6.particulars+" — "+fd6.recipName):(fd6.particulars?fd6.particulars+" — ":"")+"Received from "+fd6.recipName)+(xferPhotoUrl?" [screenshot attached]":""),chqNo:"",date:fd6.date||today(),linkId:xferLinkId,bill_photo:xferPhotoUrl||"",created:now2()};
       S.bank=[...S.bank,newXfer];svRow("bank","r7_bk",newXfer);
       if(fd6.direction==="out"&&fd6.recipType==="staff"){
         var newCbX={id:uid(),person:fd6.recipUser,date:fd6.date||today(),account:bkName,subAccount:"Online Transfer",area:"",qty:"",billNo:"",particulars:"Online transfer from "+bkName+(fd6.particulars?" — "+fd6.particulars:""),particularsUr:"",debit:0,credit:parseFloat(fd6.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",linkId:xferLinkId,created:now2(),approvedBy:S.user,bill_photo:xferPhotoUrl||"",editedBy:"",editedAt:""};
         S.cb=[...S.cb,newCbX];svRow("cb","r7_cb",newCbX);
       }else if(fd6.direction==="out"){
-        var newCbX2={id:uid(),person:S.user,date:fd6.date||today(),account:fd6.account,subAccount:fd6.sub,area:"",qty:"",billNo:"",particulars:fd6.particulars+" — Online transfer to "+fd6.recipName+" via "+bkName,particularsUr:"",vendorName:fd6.recipName||"",debit:parseFloat(fd6.amount),credit:0,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd6.account&&CSITES.includes(fd6.account)?nSNo(fd6.account):"",created:now2(),approvedBy:S.user,bill_photo:xferPhotoUrl||"",editedBy:"",editedAt:""};
+        var newCbX2={id:uid(),person:S.user,date:fd6.date||today(),account:fd6.account,subAccount:fd6.sub,area:"",qty:"",billNo:"",particulars:fd6.particulars+" — Online transfer to "+fd6.recipName+" via "+bkName,particularsUr:"",vendorName:fd6.recipName||"",debit:parseFloat(fd6.amount),credit:0,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd6.account&&CSITES.includes(fd6.account)?nSNo(fd6.account):"",linkId:xferLinkId,created:now2(),approvedBy:S.user,bill_photo:xferPhotoUrl||"",editedBy:"",editedAt:""};
         S.cb=[...S.cb,newCbX2];svRow("cb","r7_cb",newCbX2);
       }else{
         /* Incoming transfer — create the cashbook entry that was previously missing
            entirely. Credits the chosen account, recorded under the director who
            logged it, with the sender's name in the real Vendor/Contractor field. */
-        var newCbXIn={id:uid(),person:S.user,date:fd6.date||today(),account:fd6.account,subAccount:fd6.sub,area:"",qty:"",billNo:"",particulars:(fd6.particulars?fd6.particulars+" — ":"")+"Online transfer received from "+fd6.recipName+" via "+bkName,particularsUr:"",vendorName:fd6.recipName||"",debit:0,credit:parseFloat(fd6.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd6.account&&CSITES.includes(fd6.account)?nSNo(fd6.account):"",created:now2(),approvedBy:S.user,bill_photo:xferPhotoUrl||"",editedBy:"",editedAt:""};
+        var newCbXIn={id:uid(),person:S.user,date:fd6.date||today(),account:fd6.account,subAccount:fd6.sub,area:"",qty:"",billNo:"",particulars:(fd6.particulars?fd6.particulars+" — ":"")+"Online transfer received from "+fd6.recipName+" via "+bkName,particularsUr:"",vendorName:fd6.recipName||"",debit:0,credit:parseFloat(fd6.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:fd6.account&&CSITES.includes(fd6.account)?nSNo(fd6.account):"",linkId:xferLinkId,created:now2(),approvedBy:S.user,bill_photo:xferPhotoUrl||"",editedBy:"",editedAt:""};
         S.cb=[...S.cb,newCbXIn];svRow("cb","r7_cb",newCbXIn);
       }
       addAudit("BANK_TRANSFER",bkName+" "+fd6.direction+" Rs "+fd6.amount);
@@ -2904,10 +3082,20 @@ function rBank(){
     w.appendChild(PhotoZone(FID3,"Attach Statement Page",async function(){
       var lines=await aiExtractStatement(FID3);
       if(lines&&lines.length){
+        var skippedDup=0;
         fd3.extracted=lines.map(function(l){
-          var sysMatch=S.bank.find(function(e){return e.bid===fd3.bid&&!e.reconciled&&Math.abs(parseFloat(e.amount||0)-parseFloat(l.amount||0))<1&&(!l.date||Math.abs(new Date(e.date||0)-new Date(l.date||0))<5*24*3600*1000);});
-          return Object.assign({},l,{matched:!!sysMatch,matchedId:sysMatch?sysMatch.id:null,include:true});
-        });
+          var amtL=parseFloat(l.amount||0);var dirL=l.type==="credit"?"in":"out";
+          var near=function(e){return !l.date||Math.abs(new Date(e.date||0)-new Date(l.date||0))<5*24*3600*1000;};
+          /* match must agree on DIRECTION as well as amount, and pick the closest date */
+          var cands=S.bank.filter(function(e){return e.bid===fd3.bid&&!e.reconciled&&e.typ===dirL&&Math.abs(parseFloat(e.amount||0)-amtL)<1&&near(e);}).sort(function(a,b){return Math.abs(new Date(a.date||0)-new Date(l.date||0))-Math.abs(new Date(b.date||0)-new Date(l.date||0));});
+          var sysMatch=cands[0];
+          /* a line that was already reconciled from an earlier upload must not be offered
+             again, or "Save as New Bank Entry" would double-count it */
+          var already=!sysMatch&&!!l.date&&S.bank.some(function(e){return e.bid===fd3.bid&&e.reconciled&&e.typ===dirL&&Math.abs(parseFloat(e.amount||0)-amtL)<1&&e.date===l.date;});
+          if(already)skippedDup++;
+          return Object.assign({},l,{matched:!!sysMatch,matchedId:sysMatch?sysMatch.id:null,include:true,already:already});
+        }).filter(function(x){return !x.already;});
+        if(skippedDup)toast(skippedDup+" line(s) already reconciled earlier were skipped",false,3500);
         toast(lines.length+" lines found — "+fd3.extracted.filter(function(x){return x.matched;}).length+" matched automatically");
       }else{toast("Could not read statement lines — try a clearer photo",true);}
       render();
@@ -2920,6 +3108,7 @@ function rBank(){
         var row=el("div",{cls:"ei",style:{borderColor:l.matched?"rgba(94,140,106,.3)":"rgba(192,139,53,.3)"}});
         row.appendChild(dv({display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"8px"},dv({flex:"1"},el("div",{style:{fontWeight:"600",fontSize:"13px"}},l.description||"—"),el("div",{style:{fontSize:"11px",color:"var(--ink4)",marginTop:"2px"}},(l.date||"no date")+(l.ref?" \u00b7 Ref "+l.ref:""))),dv({style:{textAlign:"right"}},el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"16px",fontWeight:"600"}},Rs(l.amount||0)),el("span",{cls:"badge "+(l.matched?"bg":"bw")},l.matched?"Matched":"No match"))));
         row.appendChild(dv({marginTop:"8px"},btn(l.matched?"Confirm Match":"Save as New Bank Entry",function(){
+          if(!parseFloat(l.amount||0)){toast("Amount could not be read — retake the photo",true);return;}
           if(!l.matched){
             var newBankLine={id:uid(),bid:fd3.bid,typ:l.type==="credit"?"in":"out",amount:parseFloat(l.amount||0),particulars:l.description||"From statement import",chqNo:l.ref||"",date:l.date||today(),reconciled:true,created:now2()};
             S.bank=[...S.bank,newBankLine];
@@ -2962,14 +3151,14 @@ function rCC(){
       backRowCC.addEventListener("click",function(){set({tab:Object.assign({},S.tab,{ccOvSel:""})});});
       w.appendChild(backRowCC);
       w.appendChild(el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"600",marginBottom:"14px"}},cardInfo.name+" — Statement"));
-      var cardRows=S.cc.filter(function(r){return r.cid===selectedCard;}).sort(function(a,b){var av=a.created||a.date||"";var bv=b.created||b.date||"";return av>bv?1:-1;});
+      var cardRows=S.cc.filter(function(r){return r.cid===selectedCard;}).sort(cmpEntry);
       if(!cardRows.length){w.appendChild(el("div",{style:{textAlign:"center",padding:"24px",color:"var(--ink4)"}},"No transactions for this card yet"));return w;}
       var cTotDr=cardRows.reduce(function(s,r){return s+(r.typ!=="pay"?parseFloat(r.amount||0):0);},0);
       var cTotCr=cardRows.reduce(function(s,r){return s+(r.typ==="pay"?parseFloat(r.amount||0):0);},0);
       /* Same pattern as the Bank statement export — running balance matches what's
          shown on screen, not a separately-computed number. */
       var cExportRunBal=0;
-      var cExportChrono=cardRows.slice().reverse();
+      var cExportChrono=cardRows.slice();
       var cExportRows=cExportChrono.map(function(r){cExportRunBal+=(r.typ!=="pay"?parseFloat(r.amount||0):-parseFloat(r.amount||0));return{Date:r.date||"",Account:r.account||"","Sub Account":r.subAccount||"",Merchant:r.merchant||"",Particulars:r.particulars||"",Debit:r.typ!=="pay"?r.amount:"",Credit:r.typ==="pay"?r.amount:"",Balance:cExportRunBal,"Bill Photo":r.bill_photo||""};}).reverse();
       var cExportBtnRow=dv({display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"10px"});
       cExportBtnRow.appendChild(xlsxBtn(cExportRows,cardInfo.name.replace(/\s+/g,"_")+"_statement.xlsx","Download Excel",cardInfo.name));
@@ -2981,10 +3170,10 @@ function rCC(){
       var cStmtThead=el("thead",{},el("tr",{},el("th",{},"Date"),el("th",{},"Type"),el("th",{},"Account"),el("th",{},"Sub Account"),el("th",{},"Particulars"),amtTh("Debit"),amtTh("Credit"),amtTh("Balance"),el("th",{},"Bill"),el("th",{},"")));
       var cStmtTbody=el("tbody",{});
       var cRunBal=0;
-      var cChrono=cardRows.slice().reverse();
+      var cChrono=cardRows.slice();
       var cBalances=[];
       cChrono.forEach(function(r){cRunBal+=(r.typ!=="pay"?parseFloat(r.amount||0):-parseFloat(r.amount||0));cBalances.push(cRunBal);});
-      for(var ci=cChrono.length-1;ci>=0;ci--){
+      for(var ci=0;ci<cChrono.length;ci++){
         var r=cChrono[ci];var rb=cBalances[ci];
         var tr=el("tr",{});
         tr.appendChild(el("td",{style:{fontSize:"12px",whiteSpace:"nowrap"}},r.date||""));
@@ -3000,6 +3189,7 @@ function rCC(){
         if(isDirEtC&&!r.linkId){
           ceditTd.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"4px",padding:"3px 7px",cursor:"pointer",fontSize:"11px"},onClick:function(row){return function(){S.fd["edit_txn"]={_kind:"cc",id:row.id,date:row.date||"",amount:row.amount||"",particulars:row.particulars||"",account:row.account||"",subAccount:row.subAccount||"",merchant:row.merchant||""};set({view:"editTxn"});};}(r)},"\u270F"));
         }
+        ceditTd.appendChild(RowTools("cc",cChrono,ci,{del:true}));
         tr.appendChild(ceditTd);
         cStmtTbody.appendChild(tr);
       }
@@ -3094,7 +3284,12 @@ function rCC(){
       toast(isDirCCExp?"Added and posted to ledger":"Added — sent for director approval");render();
     },"btn-g btn-full"));
   }
-  if(tab==="pay"){var FID2="cc_pay";if(!S.fd[FID2])S.fd[FID2]={cid:"bop",amount:"",date:today(),ref:""};var fd4=S.fd[FID2];var fg7=el("div",{cls:"fg"});fg7.appendChild(Fld("Card",Sel(fd4.cid,function(v){fd4.cid=v;},[{v:"bop",l:"BOP (Balance: "+Rs(cBal("bop"))+")"},{v:"js",l:"JS Bank (Balance: "+Rs(cBal("js"))+")"}])));fg7.appendChild(Fld("Amount Paid",Inp(fd4.amount,function(v){fd4.amount=v;},"number","0")));fg7.appendChild(Fld("Date",Inp(fd4.date,function(v){fd4.date=v;},"date")));fg7.appendChild(Fld("Reference",Inp(fd4.ref,function(v){fd4.ref=v;},"text")));w.appendChild(fg7);w.appendChild(btn("Record Payment",function(){if(!fd4.amount){toast("Enter amount",true);return;}var newPay={id:uid(),cid:fd4.cid,typ:"pay",amount:parseFloat(fd4.amount),date:fd4.date||today(),ref:fd4.ref,by:S.user,created:now2()};S.cc=[...S.cc,newPay];svRow("cc","r7_cc",newPay);addAudit("CC_PAYMENT",fd4.cid+" Rs "+fd4.amount);S.fd[FID2]={cid:"bop",amount:"",date:today(),ref:""};toast("Payment recorded");render();},"btn-g btn-full"));}
+  if(tab==="pay"){var FID2="cc_pay";if(!S.fd[FID2])S.fd[FID2]={cid:"bop",amount:"",date:today(),ref:"",src:"cash:"+S.user};var fd4=S.fd[FID2];if(!fd4.src)fd4.src="cash:"+S.user;var fg7=el("div",{cls:"fg"});fg7.appendChild(Fld("Card",Sel(fd4.cid,function(v){fd4.cid=v;},[{v:"bop",l:"BOP (Balance: "+Rs(cBal("bop"))+")"},{v:"js",l:"JS Bank (Balance: "+Rs(cBal("js"))+")"}])));fg7.appendChild(Fld("Amount Paid",Inp(fd4.amount,function(v){fd4.amount=v;},"number","0")));fg7.appendChild(Fld("Date",Inp(fd4.date,function(v){fd4.date=v;},"date")));fg7.appendChild(Fld("Reference",Inp(fd4.ref,function(v){fd4.ref=v;},"text")));fg7.appendChild(Fld("Paid from",Sel(fd4.src,function(v){fd4.src=v;},BANKS.map(function(b){return{v:"bank:"+b.id,l:b.name+" (bank)"};}).concat(U.filter(function(u){return u.id===S.user||canSeePerson(S.user,u.id);}).map(function(u){return{v:"cash:"+u.id,l:u.name+"'s cash"};})))));w.appendChild(fg7);w.appendChild(btn("Record Payment",function(){if(!fd4.amount){toast("Enter amount",true);return;}var ccAmt=parseFloat(fd4.amount);var ccLink=uid();var ccDate=fd4.date||today();var ccCard=(CARDS.find(function(c){return c.id===fd4.cid;})||{name:fd4.cid}).name;
+var newPay={id:uid(),cid:fd4.cid,typ:"pay",amount:ccAmt,date:ccDate,ref:fd4.ref,by:S.user,linkId:ccLink,created:now2()};S.cc=[...S.cc,newPay];svRow("cc","r7_cc",newPay);
+var ccSrc=String(fd4.src||"");var ccIsDir=ROLE_MAP[S.user]==="director"||S.user==="danish";
+if(ccSrc.indexOf("bank:")===0){var bOut={id:uid(),bid:ccSrc.slice(5),typ:"out",amount:ccAmt,particulars:"Credit card payment \u2014 "+ccCard+(fd4.ref?" ("+fd4.ref+")":""),date:ccDate,linkId:ccLink,created:now2()};S.bank=[...S.bank,bOut];svRow("bank","r7_bk",bOut);}
+else if(ccSrc.indexOf("cash:")===0){var ccNo=nCBNo();var cOut={id:uid(),person:ccSrc.slice(5),date:ccDate,account:ccCard,subAccount:"CC Payment",area:"",qty:"",billNo:ccNo,particulars:"Credit card payment \u2014 "+ccCard+(fd4.ref?" ("+fd4.ref+")":""),particularsUr:"",vendorName:"",debit:ccAmt,credit:0,status:ccIsDir?"posted":"awaiting_approval",bill_photo:"",filed:true,rejection:"",cbNo:ccNo,siteNo:"",linkId:ccLink,created:now2(),approvedBy:ccIsDir?S.user:"",editedBy:"",editedAt:""};S.cb=[...S.cb,cOut];svRow("cb","r7_cb",cOut);}
+addAudit("CC_PAYMENT",fd4.cid+" Rs "+fd4.amount);S.fd[FID2]={cid:fd4.cid,amount:"",date:today(),ref:"",src:ccSrc};toast("Payment recorded");render();},"btn-g btn-full"));}
   if(tab==="recon"){
     var FID4="cc_recon_ai";if(!S.fd[FID4])S.fd[FID4]={cid:"bop",extracted:null};var fd5=S.fd[FID4];
     w.appendChild(el("div",{cls:"al-b"},"Upload a photo of the credit card statement page — AI reads every line and matches it against expenses you've already entered."));
@@ -3195,12 +3390,12 @@ function rVouchers(){
     S.fd[FID]={type:"PV",date:today(),account:"",sub:"",amount:"",particulars:"",ref:"",drCr:"debit"};toast("Voucher "+vNo+" created");render();
   },"btn-g btn-full"));}
   else{if(!S.vouchers.length){w.appendChild(el("div",{style:{textAlign:"center",padding:"24px",color:"var(--ink4)"}},"No vouchers yet"));return w;}
-    var vRows=S.vouchers.slice().sort(function(a,b){return String(a.date||"")+String(a.created||"")>String(b.date||"")+String(b.created||"")?1:-1;}).map(function(r){
+    var vRows=S.vouchers.slice().sort(cmpEntry).map(function(r){
       var lk=r.linkId?S.cb.find(function(c){return c.linkId===r.linkId;}):null;
       var amt=parseFloat(r.amount||0);
       var dr=lk?parseFloat(lk.debit||0):(r.type==="RV"?0:amt);
       var cr=lk?parseFloat(lk.credit||0):(r.type==="RV"?amt:0);
-      return{date:r.date,account:(r.account||"")+" ("+(r.type||"")+")",sub:(lk&&lk.subAccount)||r.subAccount||"",particulars:(r.vNo?r.vNo+" \u2014 ":"")+(r.particulars||""),debit:dr,credit:cr};
+      return{date:r.date,account:(r.account||"")+" ("+(r.type||"")+")",sub:(lk&&lk.subAccount)||r.subAccount||"",particulars:(r.vNo?r.vNo+" \u2014 ":"")+(r.particulars||""),debit:dr,credit:cr,_sk:"vouchers",_ref:r};
     });
     w.appendChild(StatementTable("Vouchers",vRows));}
   return w;
@@ -3231,7 +3426,7 @@ function rPetty(){
     S.fd[FID]={typ:"out",amount:"",date:today(),particulars:"",account:""};toast("Added");render();
   },"btn-g btn-full"));}
   else{if(!S.petty.length){w.appendChild(el("div",{style:{textAlign:"center",padding:"24px",color:"var(--ink4)"}},"No petty cash entries"));return w;}
-    var pRows=S.petty.slice().sort(function(a,b){return String(a.date||"")+String(a.created||"")>String(b.date||"")+String(b.created||"")?1:-1;}).map(function(e){return{date:e.date,account:e.account||"Office",sub:"Petty Cash",particulars:e.particulars,debit:e.typ==="out"?parseFloat(e.amount||0):0,credit:e.typ==="in"?parseFloat(e.amount||0):0};});
+    var pRows=S.petty.slice().sort(cmpEntry).map(function(e){return{_sk:"petty",_ref:e,date:e.date,account:e.account||"Office",sub:"Petty Cash",particulars:e.particulars,debit:e.typ==="out"?parseFloat(e.amount||0):0,credit:e.typ==="in"?parseFloat(e.amount||0):0};});
     w.appendChild(StatementTable("Petty Cash",pRows));}
   return w;
 }
@@ -3388,8 +3583,11 @@ function rMat(){
          to a site's real spend total even though the value genuinely moved there. */
       if(fd3.amount&&parseFloat(fd3.amount)){
         var shiftCbNo=nCBNo();
-        var shiftRow={id:uid(),person:S.user,date:fd3.date||today(),account:fd3.to,subAccount:fd3.item,area:"",qty:fd3.qty,billNo:shiftCbNo,particulars:"Material shifted from "+fd3.from+": "+fd3.item+" ("+fd3.qty+" "+fd3.unit+")"+(fd3.notes?" — "+fd3.notes:""),particularsUr:"",debit:parseFloat(fd3.amount),credit:0,status:"posted",bill_photo:"",filed:true,rejection:"",cbNo:shiftCbNo,siteNo:nSNo(fd3.to),created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
-        S.cb=[...S.cb,shiftRow];svRow("cb","r7_cb",shiftRow);
+        var shiftLink=uid();var shiftRow={id:uid(),person:S.user,date:fd3.date||today(),account:fd3.to,subAccount:fd3.item,area:"",qty:fd3.qty,billNo:shiftCbNo,particulars:"Material shifted from "+fd3.from+": "+fd3.item+" ("+fd3.qty+" "+fd3.unit+")"+(fd3.notes?" — "+fd3.notes:""),particularsUr:"",debit:parseFloat(fd3.amount),credit:0,status:"posted",bill_photo:"",filed:true,rejection:"",cbNo:shiftCbNo,siteNo:nSNo(fd3.to),linkId:shiftLink,created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
+        /* Matching credit on the source site so total cost does not double-count and the director's cash is untouched. */
+        var shiftCbNo2=nCBNo();
+        var shiftRowOut=Object.assign({},shiftRow,{id:uid(),account:fd3.from,billNo:shiftCbNo2,cbNo:shiftCbNo2,siteNo:nSNo(fd3.from),particulars:"Material shifted to "+fd3.to+": "+fd3.item+" ("+fd3.qty+" "+fd3.unit+")",debit:0,credit:parseFloat(fd3.amount)});
+        S.cb=[...S.cb,shiftRow,shiftRowOut];svRow("cb","r7_cb",shiftRow);svRow("cb","r7_cb",shiftRowOut);
       }
       S.fd[FID3]={from:fd3.from,to:fd3.to,item:"",unit:"",qty:"",amount:"",date:today(),notes:""};toast(isUr?"منتقل":"Transferred");render();
     },"btn-g btn-full"));
@@ -3502,13 +3700,13 @@ function rVendors(){
     w.appendChild(el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"600",marginBottom:"4px"}},v.name));
     w.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)",marginBottom:"14px",letterSpacing:".06em",textTransform:"uppercase"}},(v.type||"")+(v.contact?" \u00b7 "+v.contact:"")+(v.ntn?" \u00b7 NTN: "+v.ntn:"")));
 
-    var vEntries=S.ventry.filter(function(e){return e.vid===v.id;}).sort(function(a,b){var av=a.created||a.date||"";var bv=b.created||b.date||"";return av>bv?1:-1;});
+    var vEntries=S.ventry.filter(function(e){return e.vid===v.id;}).sort(cmpEntry);
     var materialForVendor=S.matrcv.filter(function(m){return m.vendorId===v.id;}).sort(function(a,b){var av=a.created||a.date||"";var bv=b.created||b.date||"";return av>bv?1:-1;});
 
     /* Same export pattern as Bank and CC statements. */
     if(vEntries.length){
       var vExportRunBal=0;
-      var vExportChrono=vEntries.slice().reverse();
+      var vExportChrono=vEntries.slice();
       var vExportRows=vExportChrono.map(function(e){vExportRunBal+=(e.type==="bill"?parseFloat(e.amount||0):-parseFloat(e.amount||0));return{Date:e.date||"",Type:e.type==="bill"?"Bill":"Payment",Account:v.name,"Sub Account":"",Particulars:e.description||"",Debit:e.type!=="bill"?e.amount:"",Credit:e.type==="bill"?e.amount:"",Balance:vExportRunBal};}).reverse();
       var vExportBtnRow=dv({display:"flex",gap:"8px",flexWrap:"wrap"});
       vExportBtnRow.appendChild(xlsxBtn(vExportRows,v.name.replace(/\s+/g,"_")+"_statement.xlsx","Download Excel",v.name));
@@ -3547,10 +3745,10 @@ function rVendors(){
     var stThead=el("thead",{},el("tr",{},el("th",{},"Date"),el("th",{},"Type"),el("th",{},"Account"),el("th",{},"Sub Account"),el("th",{},"Particulars"),amtTh("Debit"),amtTh("Credit"),amtTh("Balance"),el("th",{},"")));
     var stTbody=el("tbody",{});
     var runningVBal=0;
-    var chronoV=vEntries.slice().reverse();
+    var chronoV=vEntries.slice();
     var vBalances=[];
     chronoV.forEach(function(e){runningVBal+=(e.type==="bill"?parseFloat(e.amount||0):-parseFloat(e.amount||0));vBalances.push(runningVBal);});
-    for(var vi=chronoV.length-1;vi>=0;vi--){
+    for(var vi=0;vi<chronoV.length;vi++){
       var e=chronoV[vi];var eb=vBalances[vi];
       var tr=el("tr",{});
       tr.appendChild(el("td",{style:{fontSize:"12px",whiteSpace:"nowrap"}},e.date||""));
@@ -3565,6 +3763,7 @@ function rVendors(){
       if(isDirEtV){
         veditTd.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"4px",padding:"3px 7px",cursor:"pointer",fontSize:"11px"},onClick:function(row){return function(){S.fd["edit_txn"]={_kind:"vendor",id:row.id,date:row.date||"",amount:row.amount||"",description:row.description||""};set({view:"editTxn"});};}(e)},"\u270F"));
       }
+      veditTd.appendChild(RowTools("ventry",chronoV,vi,{del:true}));
       tr.appendChild(veditTd);
       stTbody.appendChild(tr);
     }
@@ -3858,7 +4057,7 @@ function rDoorInv(){
     S.doorInvStock.forEach(function(item){
       var tr=el("tr",{cls:item.qty<=item.reorder?"drow":""});
       tr.appendChild(el("td",{style:{fontWeight:"500"}},item.n));
-      var qtd=el("td",{});var qi=el("input",{type:"number",value:String(item.qty||0),style:{width:"70px",padding:"4px 6px",fontSize:"12px"}});qi.addEventListener("change",function(){var idx=S.doorInvStock.findIndex(function(x){return x.id===item.id;});if(idx>=0){S.doorInvStock[idx]=Object.assign({},S.doorInvStock[idx],{qty:parseFloat(qi.value||0),updated:today()});}svDoorInv();});qtd.appendChild(qi);tr.appendChild(qtd);
+      var qtd=el("td",{});var qi=el("input",{type:"number",value:String(item.qty||0),style:{width:"70px",padding:"4px 6px",fontSize:"12px"}});qi.addEventListener("change",function(){var idx=S.doorInvStock.findIndex(function(x){return x.id===item.id;});if(idx>=0){var oldQ=S.doorInvStock[idx].qty||0;var newQ=parseFloat(qi.value||0);S.doorInvStock[idx]=Object.assign({},S.doorInvStock[idx],{qty:newQ,updated:today()});if(newQ!==oldQ){var adjRow={id:uid(),itemId:item.id,itemName:item.n,changeType:"correction",qty:newQ,project:"",note:"Count changed in table from "+oldQ+" to "+newQ,by:S.user,date:today(),created:now2()};S.doorInvAdj=[...(S.doorInvAdj||[]),adjRow];svRow("doorInvAdj","r7_dia",adjRow);}}svDoorInv();});qtd.appendChild(qi);tr.appendChild(qtd);
       tr.appendChild(el("td",{style:{color:"var(--ink4)"}},item.unit||""));
       tr.appendChild(el("td",{style:{color:"var(--ink4)"}},String(item.reorder||0)));
       tr.appendChild(el("td",{},el("span",{cls:"badge "+(item.qty<=item.reorder?"br":"bg")},item.qty<=item.reorder?"Low":"OK")));
@@ -3951,7 +4150,8 @@ function rDailyReport(){
 
 function rHR(){
   var tab=S.tab.hr||"emp";var w=el("div",{});
-  w.appendChild(Tabs([{id:"emp",l:"Employees"},{id:"leave",l:"Leave"},{id:"adv",l:"Advance"},{id:"sal",l:"Salaries"}],tab,function(id){set({tab:Object.assign({},S.tab,{hr:id})});}));
+  w.appendChild(Tabs([{id:"emp",l:"Employees"},{id:"leave",l:"Leave"},{id:"adv",l:"Advance"},{id:"sal",l:"Salaries"},{id:"com",l:"Commissions"}],tab,function(id){set({tab:Object.assign({},S.tab,{hr:id})});}));
+  if(tab==="com"){w.appendChild(rCommissions());return w;}
   if(tab==="emp"){
     S.employees.forEach(function(emp){
       var ec=el("div",{cls:"ei"});
@@ -4022,8 +4222,13 @@ function rHR(){
           svRow("advReqs","r7_adv",updated);
           var advPerson=r.userId?gU(r.userId):U.find(function(u){return u.name===r.name;});
           if(advPerson&&advPerson.id){
-            var advCb={id:uid(),person:advPerson.id,date:today(),account:"Office",subAccount:"Advance",area:"",qty:"",billNo:"",particulars:"Salary advance — "+r.reason,particularsUr:"",debit:0,credit:parseFloat(r.amount),status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
-            S.cb=[...S.cb,advCb];svRow("cb","r7_cb",advCb);
+            /* Money moves from the approving director's cash to the staff member's cash, so it
+               must be a balanced pair (like Give Cash). Previously only the staff side was
+               credited, which created cash out of nothing and counted it as income. */
+            var advLink=uid();var advAmt=parseFloat(r.amount)||0;
+            var advDeb={id:uid(),person:S.user,date:today(),account:"Cash Given",subAccount:"Advance",area:"",qty:"",billNo:"",particulars:"Salary advance to "+advPerson.name+" — "+r.reason,particularsUr:"",debit:advAmt,credit:0,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",linkId:advLink,created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
+            var advCb={id:uid(),person:advPerson.id,date:today(),account:"Cash Received",subAccount:"Advance",area:"",qty:"",billNo:"",particulars:"Salary advance from "+gU(S.user).name+" — "+r.reason,particularsUr:"",debit:0,credit:advAmt,status:"posted",filed:true,rejection:"",cbNo:nCBNo(),siteNo:"",linkId:advLink,created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
+            S.cb=[...S.cb,advDeb,advCb];svRow("cb","r7_cb",advDeb);svRow("cb","r7_cb",advCb);
           }
           addAudit("APPROVE_ADVANCE",r.name+" Rs "+r.amount);toast("Approved and credited");render();
         },"btn-pos btn-sm"));
@@ -4912,7 +5117,10 @@ function StatementTable(title,rows){
   wrap.appendChild(bar);
   var thead=el("thead",{},el("tr",{},el("th",{},"Date"),el("th",{},"Account"),el("th",{},"Sub Account"),el("th",{},"Particulars"),amtTh("Debit"),amtTh("Credit"),amtTh("Balance"),el("th",{},"Bill")));
   var tb=el("tbody",{});
-  ex.forEach(function(r){
+  var canMvSt=canReorder()&&rows.length>1&&rows.every(function(r){return r._sk&&r._ref;});
+  if(canMvSt)thead.querySelector("tr").appendChild(el("th",{},"\u21C5"));
+  var stSk=canMvSt?rows[0]._sk:"";var stChrono=canMvSt?rows.map(function(r){return r._ref;}):[];
+  ex.forEach(function(r,ri){
     var tr=el("tr",{});
     tr.appendChild(el("td",{style:{fontSize:"12px",whiteSpace:"nowrap"}},r.Date));
     tr.appendChild(el("td",{style:{fontSize:"12px"}},r.Account));
@@ -4923,11 +5131,123 @@ function StatementTable(title,rows){
     tr.appendChild(el("td",{style:{textAlign:"right",fontSize:"16px",fontWeight:"700"}},r.Balance));
     var tdp=el("td",{});
     if(r["Bill Photo"]){var a=el("a",{href:r["Bill Photo"],target:"_blank"});var im=el("img",{src:r["Bill Photo"]});im.style.cssText="width:34px;height:34px;object-fit:cover;border-radius:3px;border:1px solid var(--bd);display:block";a.appendChild(im);tdp.appendChild(a);}else tdp.textContent="—";
-    tr.appendChild(tdp);tb.appendChild(tr);
+    tr.appendChild(tdp);
+    if(canMvSt){var tdm=el("td",{});tdm.appendChild(RowTools(stSk,stChrono,ri,{}));tr.appendChild(tdm);}
+    tb.appendChild(tr);
   });
   var table=el("table",{});table.appendChild(thead);table.appendChild(tb);
   wrap.appendChild(el("div",{cls:"tbl-wrap"},table));
   return wrap;
+}
+
+
+/* ═══ SALES COMMISSIONS ═══ */
+function comRate(pid){var p=S.comPlans.find(function(x){return x.person===pid;});return p?parseFloat(p.rate||0):0;}
+function comDue(pid){return S.comDeals.filter(function(d){return d.person===pid;}).reduce(function(s,d){return s+parseFloat(d.commission||0);},0);}
+function comPaid(pid){return S.comPay.filter(function(d){return d.person===pid;}).reduce(function(s,d){return s+parseFloat(d.amount||0);},0);}
+function comStatementRows(pid){
+  var rows=[];
+  S.comDeals.filter(function(d){return d.person===pid;}).forEach(function(d){rows.push({date:d.date,created:d.created,account:"Deal — "+(d.client||""),sub:"Rs "+num(d.amount)+" @ "+d.rate+"%",particulars:d.notes||"Commission earned",debit:0,credit:parseFloat(d.commission||0),_k:"deal",_id:d.id});});
+  S.comPay.filter(function(d){return d.person===pid;}).forEach(function(d){rows.push({date:d.date,created:d.created,account:"Commission paid",sub:"",particulars:d.note||"Payment",debit:parseFloat(d.amount||0),credit:0,_k:"pay",_id:d.id});});
+  return rows.sort(cmpEntry);
+}
+function rCommissions(){
+  var isMgr=ROLE_MAP[S.user]==="director"||S.user==="danish";var isDirC=ROLE_MAP[S.user]==="director";
+  var w=el("div",{});
+  var ids=[];U.filter(function(u){return u.role==="Sales";}).forEach(function(u){ids.push(u.id);});
+  S.comPlans.forEach(function(p){if(ids.indexOf(p.person)<0)ids.push(p.person);});
+  var visible=isMgr?ids:ids.filter(function(id){return id===S.user;});
+  w.appendChild(el("div",{cls:"al-b"},"Commission = deal amount × the salesperson's rate. Each payment is posted to the cash book as an expense from whoever paid it."));
+  if(!visible.length){w.appendChild(el("div",{style:{textAlign:"center",padding:"24px",color:"var(--ink4)"}},isMgr?"No sales staff yet — add a commission plan below":"No commission plan for you yet"));}
+  var tDue=0,tPaid=0,tDeals=0;
+  visible.forEach(function(id){tDue+=comDue(id);tPaid+=comPaid(id);tDeals+=S.comDeals.filter(function(d){return d.person===id;}).reduce(function(s,d){return s+parseFloat(d.amount||0);},0);});
+  if(visible.length)w.appendChild(el("div",{cls:"kgrid",style:{gridTemplateColumns:"repeat(3,1fr)",marginBottom:"14px"}},KPI("Deals Closed",tDeals,"var(--ink)"),KPI("Commission Due",tDue,"var(--neg)"),KPI("Paid",tPaid,"var(--pos)")));
+  var sel=S.tab.comSel&&visible.indexOf(S.tab.comSel)>=0?S.tab.comSel:(visible.length===1?visible[0]:"");
+  visible.forEach(function(id){
+    var due=comDue(id),paid=comPaid(id),bal=due-paid;
+    var dealsAmt=S.comDeals.filter(function(d){return d.person===id;}).reduce(function(s,d){return s+parseFloat(d.amount||0);},0);
+    var cnt=S.comDeals.filter(function(d){return d.person===id;}).length;
+    var row=dv({display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px",marginBottom:"8px",background:"var(--s1)",border:"1px solid "+(sel===id?"var(--g)":"var(--bd)"),borderRadius:"8px",cursor:"pointer",gap:"8px",flexWrap:"wrap"},
+      dv({},el("div",{style:{fontWeight:"700",fontSize:"14px"}},gU(id).name),el("div",{style:{fontSize:"11px",color:"var(--ink4)",marginTop:"2px"}},cnt+" deals · Rs "+num(dealsAmt)+" · rate "+comRate(id)+"%")),
+      dv({style:{textAlign:"right"}},el("div",{style:{fontSize:"11px",color:"var(--ink4)"}},"Due "+Rs(due)+" · Paid "+Rs(paid)),el("div",{style:{fontWeight:"700",fontSize:"15px",color:bal>0?"var(--neg)":"var(--pos)"}},"Balance "+Rs(Math.abs(bal))+(bal<0?" (overpaid)":""))));
+    row.addEventListener("click",function(){set({tab:Object.assign({},S.tab,{comSel:sel===id?"":id})});});
+    w.appendChild(row);
+    if(sel===id){
+      var rows=comStatementRows(id);
+      if(rows.length)w.appendChild(StatementTable(gU(id).name+" Commission",rows));
+      else w.appendChild(el("div",{style:{textAlign:"center",padding:"14px",color:"var(--ink4)"}},"No deals or payments yet"));
+      if(isDirC&&rows.length){
+        var dl=dv({marginBottom:"10px"});
+        rows.forEach(function(r){
+          dl.appendChild(dv({display:"flex",justifyContent:"space-between",alignItems:"center",padding:"4px 0",fontSize:"12px",borderBottom:"1px solid var(--s2)"},el("span",{},r.date+" — "+r.account+" — Rs "+num(r.credit||r.debit)),btn("Delete",function(){
+            if(!confirm("Delete this entry?"))return;
+            if(r._k==="deal"){removeRow("comDeals","r7_cdl",r._id);}else{removeRow("comPay","r7_cpy",r._id);}
+            addAudit("DELETE_COMMISSION",r.account+" Rs "+(r.credit||r.debit));toast("Deleted");render();},"btn-o btn-sm")));
+        });
+        w.appendChild(dl);
+      }
+    }
+  });
+  if(!isMgr)return w;
+  /* Plan */
+  var FP="com_plan";if(!S.fd[FP])S.fd[FP]={person:"junaid",rate:"",note:""};var fp=S.fd[FP];
+  var planCard=Card("Commission Structure");var pb=planCard.querySelector(".cb");
+  var peopleOpts=U.filter(function(u){return u.id!=="rehan"&&u.id!=="haroon"&&u.id!=="ahmad";}).map(function(u){return{v:u.id,l:u.name+" — "+u.role+" (now "+comRate(u.id)+"%)"};});
+  var pf=el("div",{cls:"fg"});
+  pf.appendChild(Fld("Salesperson",Sel(fp.person,function(v){fp.person=v;render();},peopleOpts)));
+  pf.appendChild(Fld("Commission rate (%)",Inp(fp.rate,function(v){fp.rate=v;},"number",String(comRate(fp.person)))));
+  pb.appendChild(pf);pb.appendChild(Fld("Note",Inp(fp.note,function(v){fp.note=v;},"text","e.g. on quotation value, paid after full receipt")));
+  if(isDirC)pb.appendChild(btn("Save Structure",function(){
+    var r=parseFloat(fp.rate);if(isNaN(r)||r<0||r>100){toast("Enter a rate between 0 and 100",true);return;}
+    var ex=S.comPlans.find(function(x){return x.person===fp.person;});
+    var row={id:fp.person,person:fp.person,rate:r,note:fp.note||(ex&&ex.note)||"",updated:now2(),created:ex?ex.created:now2()};
+    S.comPlans=ex?S.comPlans.map(function(x){return x.person===fp.person?row:x;}):[...S.comPlans,row];svRow("comPlans","r7_cpl",row);
+    addAudit("COMMISSION_PLAN",gU(fp.person).name+" "+r+"%");S.fd[FP]={person:fp.person,rate:"",note:""};toast("Saved");render();},"btn-g btn-full"));
+  else pb.appendChild(el("div",{cls:"al-w"},"Only a director can change the commission structure."));
+  w.appendChild(planCard);
+  /* Add deal */
+  var FD="com_deal";if(!S.fd[FD])S.fd[FD]={person:"junaid",client:"",amount:"",rate:"",date:today(),notes:""};var fdd=S.fd[FD];
+  var dealCard=Card("Record a Closed Deal");var db=dealCard.querySelector(".cb");
+  var df=el("div",{cls:"fg"});
+  df.appendChild(Fld("Salesperson",Sel(fdd.person,function(v){fdd.person=v;render();},U.filter(function(u){return ROLE_MAP[u.id]!=="director";}).map(function(u){return{v:u.id,l:u.name};}))));
+  df.appendChild(Fld("Client / Project",Inp(fdd.client,function(v){fdd.client=v;},"text")));
+  df.appendChild(Fld("Deal amount (Rs)",Inp(fdd.amount,function(v){fdd.amount=v;},"number","0")));
+  df.appendChild(Fld("Rate % (blank = plan "+comRate(fdd.person)+"%)",Inp(fdd.rate,function(v){fdd.rate=v;},"number")));
+  df.appendChild(Fld("Date closed",Inp(fdd.date,function(v){fdd.date=v;},"date")));
+  db.appendChild(df);db.appendChild(Fld("Notes",Inp(fdd.notes,function(v){fdd.notes=v;},"text")));
+  var rUse=fdd.rate!==""&&!isNaN(parseFloat(fdd.rate))?parseFloat(fdd.rate):comRate(fdd.person);
+  db.appendChild(el("div",{cls:"al-b"},"Commission on this deal: "+Rs(Math.round(parseFloat(fdd.amount||0)*rUse/100))+" ("+rUse+"%)"));
+  db.appendChild(btn("Add Deal",function(){
+    if(!fdd.client.trim()||!parseFloat(fdd.amount)){toast("Enter client and deal amount",true);return;}
+    var nd={id:uid(),person:fdd.person,client:fdd.client.trim(),amount:parseFloat(fdd.amount),rate:rUse,commission:Math.round(parseFloat(fdd.amount)*rUse/100),date:fdd.date||today(),leadId:"",notes:fdd.notes||"",created:now2()};
+    S.comDeals=[...S.comDeals,nd];svRow("comDeals","r7_cdl",nd);addAudit("COMMISSION_DEAL",nd.client+" Rs "+nd.amount);
+    S.fd[FD]={person:fdd.person,client:"",amount:"",rate:"",date:today(),notes:""};toast("Deal added");render();},"btn-g btn-full"));
+  var closed=S.leads.filter(function(l){return l.stage==="Order Finalized"&&parseFloat(l.quotationAmount||0)>0&&!S.comDeals.some(function(d){return d.leadId===l.id;});});
+  if(closed.length)db.appendChild(btn("Import "+closed.length+" closed lead"+(closed.length>1?"s":"")+" from Leads",function(){
+    closed.forEach(function(l){var pid=l.assignedTo||"junaid";var rt=comRate(pid);var amt=parseFloat(l.quotationAmount);
+      var nd={id:uid(),person:pid,client:l.clientName,amount:amt,rate:rt,commission:Math.round(amt*rt/100),date:(l.updated||l.created||today()).slice(0,10),leadId:l.id,notes:"From Leads: Order Finalized",created:now2()};
+      S.comDeals=[...S.comDeals,nd];svRow("comDeals","r7_cdl",nd);});
+    addAudit("COMMISSION_IMPORT",closed.length+" leads");toast("Imported");render();},"btn-o btn-full"));
+  w.appendChild(dealCard);
+  /* Pay */
+  var FY="com_pay";if(!S.fd[FY])S.fd[FY]={person:"junaid",amount:"",date:today(),note:""};var fy=S.fd[FY];
+  var payCard=Card("Pay Commission");var yb=payCard.querySelector(".cb");
+  var yf=el("div",{cls:"fg"});
+  yf.appendChild(Fld("Salesperson",Sel(fy.person,function(v){fy.person=v;render();},U.filter(function(u){return ROLE_MAP[u.id]!=="director";}).map(function(u){return{v:u.id,l:u.name};}))));
+  yf.appendChild(Fld("Amount (Rs)",Inp(fy.amount,function(v){fy.amount=v;},"number","0")));
+  yf.appendChild(Fld("Date",Inp(fy.date,function(v){fy.date=v;},"date")));
+  yb.appendChild(yf);yb.appendChild(Fld("Note",Inp(fy.note,function(v){fy.note=v;},"text")));
+  yb.appendChild(el("div",{cls:"al-b"},gU(fy.person).name+": due "+Rs(comDue(fy.person))+", paid "+Rs(comPaid(fy.person))+", balance "+Rs(comDue(fy.person)-comPaid(fy.person))+". Paid from "+gU(S.user).name+"'s cash."));
+  yb.appendChild(btn("Pay Commission",function(){
+    var amt=parseFloat(fy.amount);if(!amt||amt<=0){toast("Enter amount",true);return;}
+    var link=uid();var pDate=fy.date||today();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
+    var np={id:uid(),person:fy.person,amount:amt,date:pDate,note:fy.note||"",paidBy:S.user,linkId:link,created:now2()};
+    var no=nCBNo();
+    var cbRow={id:uid(),person:S.user,date:pDate,account:"Sales Commission",subAccount:gU(fy.person).name,area:"",qty:"",billNo:no,particulars:"Commission paid to "+gU(fy.person).name+(fy.note?" — "+fy.note:""),particularsUr:"",vendorName:"",debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:link,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    S.comPay=[...S.comPay,np];S.cb=[...S.cb,cbRow];svRow("comPay","r7_cpy",np);svRow("cb","r7_cb",cbRow);
+    addAudit("COMMISSION_PAY",gU(fy.person).name+" Rs "+amt);S.fd[FY]={person:fy.person,amount:"",date:today(),note:""};toast("Commission paid");render();},"btn-g btn-full"));
+  w.appendChild(payCard);
+  return w;
 }
 
 /* ═══ MONTH-END SALARIES ═══ */
