@@ -2053,8 +2053,34 @@ function startAutoSync(){
 
 /* ═══ BLOCK 5: LEDGER TABLE + LOGIN ═══ */
 
+/* The Name column: who the other side of a transaction is. Uses the Name typed on the entry, otherwise works it out from the linked entries. */
+function buildNameIdx(){
+  var ix={};
+  function put(k,t,r){if(!k)return;(ix[k]=ix[k]||[]).push({t:t,r:r});}
+  S.cb.forEach(function(e){put(e.linkId,"cb",e);});S.bank.forEach(function(e){put(e.linkId,"bank",e);});
+  S.cc.forEach(function(e){put(e.linkId,"cc",e);});S.petty.forEach(function(e){put(e.linkId,"petty",e);});
+  S.vouchers.forEach(function(e){put(e.linkId,"voucher",e);});S.receipts.forEach(function(e){put(e.linkId,"receipt",e);});
+  return ix;
+}
+function entryName(e,ix){
+  if(e.vendorName)return e.vendorName;
+  if(!e.linkId||!ix)return "";
+  var g=ix[e.linkId]||[];if(g.length<2&&!g.some(function(x){return x.t!=="cb";}))return "";
+  var sib=g.filter(function(x){return !(x.t==="cb"&&x.r.id===e.id);});
+  var oc=sib.find(function(x){return x.t==="cb"&&x.r.person&&x.r.person!==e.person;});
+  if(oc)return gU(oc.r.person).name;
+  var sc=sib.find(function(x){return x.t==="cb"&&x.r.person===e.person&&x.r.account!==e.account;});
+  if(sc&&e.account!=="Cash Given"&&e.account!=="Cash Received")return sc.r.account;
+  var bk=sib.find(function(x){return x.t==="bank";});
+  if(bk){var b=BANKS.find(function(z){return z.id===bk.r.bid;});if(b)return b.name;}
+  var cc=sib.find(function(x){return x.t==="cc";});
+  if(cc){var cd=(typeof CARDS!=="undefined"?CARDS:[]).find(function(z){return z.id===cc.r.cid;});if(cd)return cd.name;}
+  if(sib.some(function(x){return x.t==="petty";}))return "Petty Cash";
+  var rc=sib.find(function(x){return x.t==="receipt";});if(rc)return rc.r.client;
+  return "";
+}
 function LedgerTable(rows,showPerson,canEditFn,desc){
-  desc=!!desc;
+  desc=!!desc;var nameIx=buildNameIdx();
   if(!rows||!rows.length)return el("div",{style:{textAlign:"center",padding:"30px",color:"var(--ink4)",fontSize:"12px"}},"No entries");
   /* canEditFn may be passed as a plain boolean (legacy callers) meaning "everyone can
      edit every row here" (used for a director's own filtered/person view), or as a
@@ -2082,7 +2108,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     row["Area"]=r.area||"";
     row["Qty"]=r.qty||"";
     row["Bill#"]=r.billNo||"";
-    row["Vendor/Contractor"]=r.vendorName||"";
+    row["Name"]=entryName(r,nameIx);
     row["Particulars"]=r.particulars||"";
     row["Debit"]=r.debit?commaFmt(r.debit):"";
     row["Credit"]=r.credit?commaFmt(r.credit):"";
@@ -2103,7 +2129,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
   w.appendChild(actRow);
   var thead=el("thead",{},el("tr",{}));
   var anyEditable=rows.some(function(r){return editCheck(r);});
-  var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Vendor/Contractor","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]).concat(canReorder()?["\u21C5"]:[]);
+  var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Name","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]).concat(canReorder()?["\u21C5"]:[]);
   cols.forEach(function(c){var thLabel=["Debit","Credit","Balance"].includes(c)?c+" (Rs)":c;var th=el("th",{},thLabel);if(["Debit","Credit","Balance","Qty"].includes(c))th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
   var tbody=el("tbody",{});
   rows.forEach(function(r,i){
@@ -2120,7 +2146,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     tr.appendChild(td(r.area||"",{color:"var(--ink4)"}));
     tr.appendChild(td(r.qty||"",{textAlign:"right",color:"var(--ink4)"}));
     tr.appendChild(td(r.billNo||"",{color:"var(--ink4)",fontSize:"11px"}));
-    tr.appendChild(td(r.vendorName||"",{color:"var(--ink3)",fontSize:"12px"}));
+    tr.appendChild(td(entryName(r,nameIx),{color:"var(--ink3)",fontSize:"12px"}));
     var partCell=el("td",{style:{maxWidth:"200px",wordBreak:"break-word"}});
     partCell.appendChild(el("div",{style:{fontSize:"12px"}},r.particulars||""));
     if(r.particularsUr)partCell.appendChild(el("div",{cls:"ur",style:{fontSize:"11px",color:"var(--ink4)",marginTop:"3px"}},r.particularsUr));
@@ -2956,7 +2982,7 @@ function rAddCB(){
   fg.appendChild(Fld(isUr?"تاریخ":"Date",Inp(fd.date,function(v){fd.date=v;},"date")));
   fg.appendChild(Fld(isUr?"اکاؤنٹ":"Account",InpLive(fd.account,function(v){fd.account=v;},function(){render();},"text",isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list","dl_cb_acc")));
   fg.appendChild(Fld(isUr?"ذیلی اکاؤنٹ":"Sub Account",InpLive(fd.sub,function(v){fd.sub=v;},function(){render();},"text",fd.account==="TDC"?(isUr?"پراجیکٹ نمبر، مثلاً P-274":"Project name/number, e.g. P-274"):(isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list"),"dl_cb_sub")));
-  fg.appendChild(Fld(isUr?"وینڈر/کنٹریکٹر":"Vendor/Contractor",Inp(fd.vendor,function(v){fd.vendor=v;},"text",fd.account==="TDC"?(isUr?"مثلاً: ترکھان — اشرف":"e.g. Carpenter — Ashraf"):(isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list"),"dl_cb_vnd")));
+  fg.appendChild(Fld(isUr?"وینڈر/کنٹریکٹر":"Name (vendor / contractor / person)",Inp(fd.vendor,function(v){fd.vendor=v;},"text",fd.account==="TDC"?(isUr?"مثلاً: ترکھان — اشرف":"e.g. Carpenter — Ashraf"):(isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list"),"dl_cb_vnd")));
   w.appendChild(fg);
   var moreOpen=S.tab.cbMore||!!(fd.area||fd.qty||fd.rate);
   w.appendChild(btn(moreOpen?"\u25B2 Fewer details":"\u25BC More details (area, qty, rate, company)",function(){set({tab:Object.assign({},S.tab,{cbMore:!S.tab.cbMore})});},"btn-o btn-sm"));
@@ -3201,7 +3227,7 @@ function rDirEdit(){
   fg.appendChild(Fld("Area",Inp(fd.area,function(v){fd.area=v;},"text")));
   fg.appendChild(Fld("Qty",Inp(fd.qty,function(v){fd.qty=v;},"number")));
   fg.appendChild(Fld("Bill #",Inp(fd.billNo,function(v){fd.billNo=v;},"text")));
-  fg.appendChild(Fld("Vendor/Contractor",Inp(fd.vendorName,function(v){fd.vendorName=v;},"text","Optional")));
+  fg.appendChild(Fld("Name",Inp(fd.vendorName,function(v){fd.vendorName=v;},"text","Optional")));
   w.appendChild(fg);
   w.appendChild(Fld("Particulars",TA(fd.part,function(v){fd.part=v;},2,"")));
   var amtRow=el("div",{cls:"fg2"});
