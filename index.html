@@ -500,6 +500,7 @@ function sbDel(tbl,id){
    can never go half-deleted and leave one side of the books unbalanced. */
 function removeRow(stateKey,localKey,id){
   var row=(S[stateKey]||[]).find(function(e){return e.id===id;});
+  if(stateKey==="cb"&&row&&row.status==="posted"&&S.user&&!canModifyPosted()){try{toast("This entry is posted and locked \u2014 only a director (or a staff member with that permission) can change it",true,4000);}catch(e){}return;}
   var linkId=row&&row.linkId;
   S[stateKey]=S[stateKey].filter(function(e){return e.id!==id;});
   LS(localKey,S[stateKey]);
@@ -545,7 +546,10 @@ var ROLE_MAP={muzammil:"staff",junaid:"staff",umair:"staff",usman:"staff",usman_
 var U_INACTIVE=[];
 var DEFAULT_PERMS={junaid:{staffCash:true}};
 var PERMS={};
-function userPerms(id){var p=Object.assign({},DEFAULT_PERMS[id]||{},PERMS[id]||{});return{staffCash:!!p.staffCash,views:Array.isArray(p.views)?p.views:[]};}
+function userPerms(id){var p=Object.assign({},DEFAULT_PERMS[id]||{},PERMS[id]||{});return{staffCash:!!p.staffCash,views:Array.isArray(p.views)?p.views:[],editPosted:!!p.editPosted,directPost:!!p.directPost};}
+function postsDirect(){return ROLE_MAP[S.user]==="director"||userPerms(S.user).directPost;}
+function canModifyPosted(){return ROLE_MAP[S.user]==="director"||userPerms(S.user).editPosted;}
+function permsFull(u){var p=userPerms(u.id);if(!p.staffCash||!p.editPosted||!p.directPost)return false;return PERM_VIEWS.every(function(pv){var already=NAV.some(function(n){return n.id===pv.id&&(n.roles.indexOf(ROLE_MAP[u.id])>=0||n.roles.indexOf(u.id)>=0);});return already||p.views.indexOf(pv.id)>=0;});}
 /* Cash book visibility. Nobody can see another director's cash book. A director sees every
    non-director's book plus their own; Danish and any staff member granted "view all staff
    cash books" see every non-director's book plus their own; everyone else sees only their own. */
@@ -713,8 +717,8 @@ function canEditRow(row){
   if(!row)return false;
   if(ROLE_MAP[S.user]==="director")return true;
   if(row.account==="Cash Given"||row.account==="Cash Received")return false;
-  if(row.status==="posted")return false;
-  return row.person===S.user;
+  if(row.status==="posted")return canModifyPosted();
+  return row.person===S.user||canModifyPosted();
 }
 /* Staff designations (Supervisor, Sales, etc.) are no longer shown anywhere in the UI —
    only the person's name. Danish and directors still show their role, since those are
@@ -1536,7 +1540,7 @@ function getNotifs(){
     CARDS.forEach(function(c){var bal=cBal(c.id);if(bal>0){var diff=c.due-d;if(diff>=0&&diff<=7)n.push({type:"cc",text:c.name+" due "+c.due+"th — "+Rs(bal),icon:"💳"});}});
     var cm=curMonth();var unpaidSal=SAL_LIST.filter(function(s){return !S.salrec.find(function(r){return r.person===s.p&&r.month===cm;});});
     if(unpaidSal.length>0)n.push({type:"sal",text:unpaidSal.length+" salaries unpaid for "+cm,icon:"👷"});
-    var pendDev=(S.deviceReqs||[]).filter(function(r){return r.status==="pending"&&r.userId!==S.user;}).length;
+    var pendDev=(S.deviceReqs||[]).filter(function(r){return r.status==="pending"&&r.deviceId!==getDeviceId();}).length;
     if(pendDev>0)n.push({type:"dev",text:pendDev+" new device login request"+(pendDev===1?"":"s"),icon:"📱"});
     S.doorInvStock.forEach(function(item){if(item.qty<=item.reorder)n.push({type:"stock",text:item.n+" low stock: "+item.qty+" "+item.unit,icon:"📦"});});
   }
@@ -1787,6 +1791,16 @@ async function ofStore(user,userId,pw){
 }
 async function ofCheck(user,pw){
   try{var c=JSON.parse(localStorage.getItem("royal_ofl_"+user)||"null");if(!c||typeof crypto==="undefined"||!crypto.subtle)return null;return (await ofHash(user,pw,c.s))===c.h?c.u:false;}catch(e){return null;}
+}
+function enforceActive(){
+  try{
+    if(!S.user||ROLE_MAP[S.user]==="director")return false;
+    if(U.find(function(u){return u.id===S.user;}))return false;
+    var gone=S.user;ofForget(gone);S.user=null;S.actAs="";
+    var ap=document.getElementById("app");if(ap)ap.style.display="none";var bn=document.getElementById("bnav");if(bn)bn.style.display="none";
+    var lr=document.getElementById("lr");if(lr)lr.style.display="";try{rLogin();}catch(e2){}
+    toast("Your access to this app has been removed by a director.",true,6000);return true;
+  }catch(e){return false;}
 }
 function ofForget(user){try{localStorage.removeItem("royal_ofl_"+user);}catch(e){}}
 async function callAuthRetry(payload){
@@ -2162,6 +2176,7 @@ async function syncNow(){
     /* push what was saved offline first, so the pull below can never overwrite it */
     var r=await retryPendingSync();await processPendingPhotos();
     if(S.user)await loadFromSupabase(true);
+    if(enforceActive()){_syncBusy=false;updateNetBanner();return;}
     if(r&&r.attempted&&r.succeeded===r.attempted)toast("Back online \u2014 "+r.succeeded+" saved item(s) uploaded",false,3000);
   }catch(e){console.warn("syncNow",e);}
   _syncBusy=false;updateNetBanner();if(S.user)safeRender();
@@ -2433,7 +2448,7 @@ function rLogin(){
     if(dev.state==="pending"){
       gb.textContent="Waiting for approval\u2026";
       lockNotice.innerHTML="";
-      lockNotice.appendChild(el("div",{cls:"al-b"},"New device detected. A director has been asked to approve this login \u2014 keep this page open."));
+      lockNotice.appendChild(el("div",{cls:"al-b"},"New device detected. For approval, open the app on a phone or computer that is already logged in with a director account, go to Team, and tap Approve \u2014 keep this page open until it lets you in."));
       var waitRes=await waitDeviceApproval(dev.reqId);
       if(waitRes!=="approved"){
         busy=false;gb.textContent="Enter System";lockNotice.innerHTML="";
@@ -2906,7 +2921,7 @@ function rMyEntries(){
   /* Cash Given/Received internal transfers are excluded from canEditRow (editing one
      side directly would desync the linked pair), so they get their own dedicated
      Undo action here instead — reversing removes both linked legs together. */
-  var myTransfers=inBook.filter(function(e){return e.account==="Cash Given"&&e.linkId;});
+  var myTransfers=canModifyPosted()?inBook.filter(function(e){return e.account==="Cash Given"&&e.linkId;}):[];
   if(myTransfers.length){
     var tCard=Card("Cash Given — Reversible",el("span",{cls:"badge bgold"},myTransfers.length));
     myTransfers.forEach(function(r){
@@ -2961,7 +2976,7 @@ function rPayOut(kind,fd,isUr){
     var lk=uid();var dt=F.date||today();var no=nCBNo();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
     var acct=(F.account||"").trim()||(isV?obj.name:(obj.site||obj.name));
     var sub=isV?"Vendor Payment":((F.job||"").trim()||F.stage||"Contractor Payment");
-    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(!isV&&F.stage?" [Stage: "+F.stage+"]":"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(!isV&&F.stage?" [Stage: "+F.stage+"]":"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:(isDirP||postsDirect())?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
     S.cb=[...S.cb,row];svRow("cb","r7_cb",row);
     if(isV){var ve={id:uid(),vid:obj.id,type:"pay",amount:amt,date:dt,description:"Payment \u2014 "+(F.part||"paid"),by:S.user,linkId:lk,created:now2()};S.ventry=[...S.ventry,ve];svRow("ventry","r7_ve",ve);}
     if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 ")+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
@@ -3211,7 +3226,7 @@ function rAddCB(){
        into the director's approval queue instead of sitting in Danish's pending
        queue first. Directors still see the entry before it posts; Danish's queue
        simply never receives new submissions from this point on. */
-    var status=isDir?"posted":"awaiting_approval";
+    var status=postsDirect()?"posted":"awaiting_approval";
     var extras=[];
     if(fd.rate)extras.push((isUr?"ریٹ ":"Rate ")+Rs(fd.rate)+(fd.qty?"/"+fd.qty:""));
     var finalPartEn=extras.length?(partEn+" ["+extras.join(", ")+"]"):partEn;
@@ -6338,7 +6353,7 @@ function rBulkEntry(){
     if(!rows.length){toast("Nothing to save",true);return;}
     var bad=rows.filter(function(r){return !r.part||!r.account||!(((parseFloat(r.out)||0)+(parseFloat(r.inn)||0))>0)||((parseFloat(r.out)||0)>0&&(parseFloat(r.inn)||0)>0);});
     if(bad.length){toast(bad.length+" row(s) incomplete — each needs account, description and one amount",true,4000);return;}
-    var status=isDir?"posted":"awaiting_approval";var n=0;
+    var status=postsDirect()?"posted":"awaiting_approval";var n=0;
     rows.forEach(function(r){var acct=r.account.trim(),sub=(r.sub||"").trim();
       if(isDir&&!effectiveAccounts().some(function(a){return a.toLowerCase()===acct.toLowerCase();}))addCustomAccount(acct);
       if(isDir&&sub&&!effectiveSubs().some(function(a){return a.toLowerCase()===sub.toLowerCase();}))addCustomSub(sub);
@@ -6579,7 +6594,7 @@ function rCommissions(){
     var link=uid();var pDate=fy.date||today();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
     var np={id:uid(),person:fy.person,amount:amt,date:pDate,note:fy.note||"",paidBy:S.user,linkId:link,created:now2()};
     var no=nCBNo();
-    var cbRow={id:uid(),company:fy.company||"tdc",person:actor(),date:pDate,account:"Sales Commission",subAccount:gU(fy.person).name,area:"",qty:"",billNo:no,particulars:"Commission paid to "+gU(fy.person).name+(fy.note?" — "+fy.note:""),particularsUr:"",vendorName:"",debit:amt,credit:0,status:isDirP?"posted":"awaiting_approval",bill_photo:"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:link,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    var cbRow={id:uid(),company:fy.company||"tdc",person:actor(),date:pDate,account:"Sales Commission",subAccount:gU(fy.person).name,area:"",qty:"",billNo:no,particulars:"Commission paid to "+gU(fy.person).name+(fy.note?" — "+fy.note:""),particularsUr:"",vendorName:"",debit:amt,credit:0,status:(isDirP||postsDirect())?"posted":"awaiting_approval",bill_photo:"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:link,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
     S.comPay=[...S.comPay,np];S.cb=[...S.cb,cbRow];svRow("comPay","r7_cpy",np);svRow("cb","r7_cb",cbRow);
     addAudit("COMMISSION_PAY",gU(fy.person).name+" Rs "+amt);S.fd[FY]={person:fy.person,amount:"",date:today(),note:""};toast("Commission paid");render();},"btn-g btn-full"));
   w.appendChild(payCard);
@@ -6672,7 +6687,7 @@ function decideDevice(r,status){
 }
 function rDevRequestsCard(){
   if(ROLE_MAP[S.user]!=="director")return null;
-  var pend=(S.deviceReqs||[]).filter(function(r){return r.status==="pending"&&r.userId!==S.user;});
+  var pend=(S.deviceReqs||[]).filter(function(r){return r.status==="pending"&&r.deviceId!==getDeviceId();});
   if(!pend.length)return null;
   var c=Card("New Device Login Requests",el("span",{cls:"badge br"},String(pend.length)));
   var b=c.querySelector(".cb");
@@ -6725,8 +6740,13 @@ function rTeam(){
     g.appendChild(Fld("Username (for login)",Inp(fd.username,function(v){fd.username=v;},"text","e.g. ali")));
     g.appendChild(Fld("Password (min 4 characters)",Inp(fd.password,function(v){fd.password=v;},"password","")));
     g.appendChild(Fld("Language",Sel(fd.lang,function(v){fd.lang=v||"en";},[{v:"en",l:"English"},{v:"ur",l:"Urdu"}])));
-    g.appendChild(permCheck("Can view all staff cash books (never directors')",fd.staffCash,function(v){fd.staffCash=v;}));
-    g.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},"More page access can be added after saving, from the member's permission list."));
+    g.appendChild(permCheck("Full access (every page and every permission, shown as Full access)",fd.full,function(v){fd.full=v;render();}));
+    if(!fd.full){
+      g.appendChild(permCheck("Can view all staff cash books (never directors')",fd.staffCash,function(v){fd.staffCash=v;}));
+      g.appendChild(permCheck("Entries post directly (no director approval needed)",fd.directPost,function(v){fd.directPost=v;}));
+      g.appendChild(permCheck("Can edit or delete posted entries (otherwise locked once posted)",fd.editPosted,function(v){fd.editPosted=v;}));
+      g.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},"Page access can be added after saving, from the member's permission list."));
+    }
     var br=dv({display:"flex",gap:"8px"});
     br.appendChild(btn("Save Member",async function(){
       var name=(fd.name||"").trim(),uname=(fd.username||"").trim().toLowerCase().replace(/[^a-z0-9_]/g,"");
@@ -6737,7 +6757,7 @@ function rTeam(){
       if(taken){toast("That username is already used",true);return;}
       var res=await callAuth({action:"set_password",username:uname,password:fd.password,user_id:uname});
       if(!(res&&res.ok)){toast("Could not create login: "+((res&&res.error)||"unknown error"),true);return;}
-      var rec={id:uname,name:name,username:uname,jobTitle:(fd.jobTitle||"Staff").trim(),baseRole:"staff",init:name.split(/\s+/).map(function(x){return x.charAt(0);}).join("").slice(0,2).toUpperCase(),clr:"#6B6358",lang:fd.lang||"en",email:uname+"@royalinc.local",custom:true,active:true,perms:{staffCash:!!fd.staffCash,views:[]},created:now2(),createdBy:S.user};
+      var rec={id:uname,name:name,username:uname,jobTitle:(fd.jobTitle||"Staff").trim(),baseRole:"staff",init:name.split(/\s+/).map(function(x){return x.charAt(0);}).join("").slice(0,2).toUpperCase(),clr:"#6B6358",lang:fd.lang||"en",email:uname+"@royalinc.local",custom:true,active:true,perms:{staffCash:!!fd.staffCash||!!fd.full,views:fd.full?PERM_VIEWS.map(function(x){return x.id;}):[],editPosted:!!fd.full||!!fd.editPosted,directPost:!!fd.full||!!fd.directPost},created:now2(),createdBy:S.user};
       ROLE_MAP[uname]="staff";
       saveAppUser(rec);
       addAudit("ADD_STAFF",name+" ("+uname+")");
@@ -6759,7 +6779,7 @@ function rTeam(){
     var head=dv({display:"flex",alignItems:"center",gap:"10px",padding:"10px 0",borderBottom:"1px solid var(--s2)",cursor:"pointer"},
       Avatar(u.id,30),
       el("div",{style:{flex:"1"}},el("div",{style:{fontWeight:"700",fontSize:"13px"}},u.name),el("div",{style:{fontSize:"10px",color:"var(--ink4)",letterSpacing:".06em",textTransform:"uppercase"}},isDirU?"Director":(u.role||"Staff"))),
-      el("span",{cls:"badge "+(isDirU?"bb":(p.staffCash?"bg":"bw"))},isDirU?"Full access":(p.staffCash?"Sees staff cash":"Own cash only")),
+      el("span",{cls:"badge "+((isDirU||permsFull(u))?"bb":(p.staffCash?"bg":"bw"))},(isDirU||permsFull(u))?"Full access":(p.staffCash?"Sees staff cash":"Own cash only")),
       el("span",{style:{color:"var(--ink4)"}},isOpen?"▾":"▸"));
     head.addEventListener("click",function(){set({tab:Object.assign({},S.tab,{teamOpen:isOpen?"":u.id})});});
     mb.appendChild(head);
@@ -6768,7 +6788,15 @@ function rTeam(){
     if(isDirU){
       body.appendChild(el("div",{style:{fontSize:"12px",color:"var(--ink3)"}},"Directors see every staff cash book and their own, never another director's. Director accounts cannot be removed here."));
     }else{
-      body.appendChild(el("div",{style:{fontSize:"10px",fontWeight:"700",letterSpacing:".14em",textTransform:"uppercase",color:"var(--ink3)",margin:"2px 0 4px"}},"Cash Books"));
+      function setPerm(patch,label){var rec=appUserRec(u);rec.perms=Object.assign({},rec.perms,{staffCash:p.staffCash,views:p.views,editPosted:p.editPosted,directPost:p.directPost},patch);saveAppUser(rec);addAudit("PERMISSION",u.name+": "+label);render();}
+      var fullNow=permsFull(u);
+      body.appendChild(permCheck("Full access \u2014 every page and permission (shown as Full access, like a director)",fullNow,function(v){
+        var allViews=PERM_VIEWS.filter(function(pv){return !NAV.some(function(n){return n.id===pv.id&&(n.roles.indexOf(ROLE_MAP[u.id])>=0||n.roles.indexOf(u.id)>=0);});}).map(function(x){return x.id;});
+        setPerm({staffCash:v,editPosted:v,directPost:v,views:v?allViews:[]},"full access "+(v?"on":"off"));}));
+      body.appendChild(el("div",{style:{fontSize:"10px",fontWeight:"700",letterSpacing:".14em",textTransform:"uppercase",color:"var(--ink3)",margin:"10px 0 4px"}},"Entries"));
+      body.appendChild(permCheck("Entries post directly (no director approval needed)",p.directPost,function(v){setPerm({directPost:v},"post directly "+(v?"on":"off"));}));
+      body.appendChild(permCheck("Can edit or delete posted entries, including director-made ones (off = locked once posted)",p.editPosted,function(v){setPerm({editPosted:v},"edit posted entries "+(v?"on":"off"));}));
+      body.appendChild(el("div",{style:{fontSize:"10px",fontWeight:"700",letterSpacing:".14em",textTransform:"uppercase",color:"var(--ink3)",margin:"10px 0 4px"}},"Cash Books"));
       body.appendChild(permCheck("Can view all staff cash books (never directors')",p.staffCash,function(v){var rec=appUserRec(u);rec.perms=Object.assign({},rec.perms,{staffCash:v,views:p.views});saveAppUser(rec);addAudit("PERMISSION",u.name+": staff cash books "+(v?"on":"off"));render();}));
       body.appendChild(el("div",{style:{fontSize:"10px",fontWeight:"700",letterSpacing:".14em",textTransform:"uppercase",color:"var(--ink3)",margin:"10px 0 4px"}},"Extra Pages"));
       PERM_VIEWS.forEach(function(pv){
@@ -6790,7 +6818,7 @@ function rTeam(){
     });
     if(!isDirU){
       var rm=btn("Remove "+u.name+" from the app",function(){
-        if(!confirm("Remove "+u.name+"? They will no longer be able to log in. Their past entries stay in the books.")){return;}
+        if(!confirm("Remove "+u.name+"? They will be logged out and can no longer open the app. ALL their entries, ledgers and history stay in the system. You can restore them any time.")){return;}
         var rec=appUserRec(u);rec.active=false;saveAppUser(rec);addAudit("REMOVE_STAFF",u.name);toast(u.name+" removed");
         set({tab:Object.assign({},S.tab,{teamOpen:""})});
       },"btn-o btn-sm");
