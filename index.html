@@ -102,7 +102,9 @@ input::placeholder,textarea::placeholder{color:var(--ink4)}
 input:focus,select:focus,textarea:focus{border-color:var(--g);box-shadow:0 0 0 3px rgba(143,133,118,.1)}
 select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 12 12'%3E%3Cpath fill='%239A9088' d='M6 8L1 3h10z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:32px}
 select option{background:var(--s1);color:var(--ink)}
-input[type=checkbox]{width:auto;accent-color:var(--g)}
+input[type=checkbox]{width:20px!important;height:20px;padding:0!important;flex:none;-webkit-appearance:none!important;appearance:none!important;border:2px solid #6E665A!important;border-radius:5px!important;background:#fff!important;position:relative;cursor:pointer;vertical-align:middle}
+input[type=checkbox]:checked{background:#6E665A!important}
+input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
 #app{display:flex;min-height:100vh;min-height:100dvh}
 /* SIDEBAR — display:block so entire thing scrolls as one unit */
 #sb{width:var(--sw);background:var(--sb);flex-shrink:0;position:fixed;top:0;left:0;height:100vh;height:100dvh;z-index:300;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;transition:width .25s,transform .25s;border-right:1px solid rgba(255,255,255,.05);display:block;scrollbar-width:none}
