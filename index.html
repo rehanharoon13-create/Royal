@@ -321,7 +321,7 @@ var SBH={"Content-Type":"application/json","apikey":SB_KEY,"Authorization":"Bear
    is useless on its own. */
 var SESS_KEY="royal_sess";
 var USER_ADMIN_URL=SB_URL+"/functions/v1/dynamic-service";
-var LEGACY_LOGIN_FALLBACK=true; /* lets the old passwords keep working until SQL 28 has been run; harmless afterwards */
+var LEGACY_LOGIN_FALLBACK=false; /* lets the old passwords keep working until SQL 28 has been run; harmless afterwards */
 function getSession(){try{var v=JSON.parse(localStorage.getItem(SESS_KEY)||"null");return v&&v.access_token?v:null;}catch(e){return null;}}
 function setSession(sess){try{if(sess)localStorage.setItem(SESS_KEY,JSON.stringify(sess));else localStorage.removeItem(SESS_KEY);}catch(e){}SBH.Authorization="Bearer "+((sess&&sess.access_token)||SB_KEY);}
 (function(){var s0=getSession();if(s0)SBH.Authorization="Bearer "+s0.access_token;})();
