@@ -316,6 +316,41 @@ input,select,textarea{background:rgba(255,255,255,.6)!important;border-radius:14
 var SB_URL="https://vqkzwnecokrioaizlsbq.supabase.co";
 var SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZxa3p3bmVjb2tyaW9haXpsc2JxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0NDkzNDgsImV4cCI6MjA5OTAyNTM0OH0.kkAdVqJkQ3rvWpGsqi7bdJH5nhtuAWpBcOK-Gp2fezg";
 var SBH={"Content-Type":"application/json","apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY};
+/* ═══ SECURE SESSION ═══ Real Supabase Auth login. After login every database call carries the person's own
+   signed token instead of the shared public key, so once the tables are locked (SQL 29) the key in this page
+   is useless on its own. */
+var SESS_KEY="royal_sess";
+var USER_ADMIN_URL=SB_URL+"/functions/v1/dynamic-service";
+var LEGACY_LOGIN_FALLBACK=true; /* lets the old passwords keep working until SQL 28 has been run; harmless afterwards */
+function getSession(){try{var v=JSON.parse(localStorage.getItem(SESS_KEY)||"null");return v&&v.access_token?v:null;}catch(e){return null;}}
+function setSession(sess){try{if(sess)localStorage.setItem(SESS_KEY,JSON.stringify(sess));else localStorage.removeItem(SESS_KEY);}catch(e){}SBH.Authorization="Bearer "+((sess&&sess.access_token)||SB_KEY);}
+(function(){var s0=getSession();if(s0)SBH.Authorization="Bearer "+s0.access_token;})();
+function emailFor(u){return String(u||"").trim().toLowerCase().replace(/[^a-z0-9_.]/g,"")+"@royalinc.local";}
+function sessFrom(d){return{access_token:d.access_token,refresh_token:d.refresh_token,expires_at:Math.floor(Date.now()/1000)+(d.expires_in||3600),user_id:(d.user&&d.user.app_metadata&&d.user.app_metadata.app_user_id)||"",role:(d.user&&d.user.app_metadata&&d.user.app_metadata.app_role)||""};}
+async function authPassword(email,password){
+  var c=new AbortController();var t=setTimeout(function(){c.abort();},15000);var r;
+  try{r=await fetch(SB_URL+"/auth/v1/token?grant_type=password",{method:"POST",headers:{"Content-Type":"application/json","apikey":SB_KEY},body:JSON.stringify({email:email,password:password}),signal:c.signal});}
+  catch(e){clearTimeout(t);if(e.name==="AbortError")throw new Error("Login timed out \u2014 check your connection and try again.");throw new Error("Could not reach the login server.");}
+  clearTimeout(t);var d={};try{d=await r.json();}catch(e){}
+  if(r.ok&&d.access_token)return{ok:true,session:sessFrom(d)};
+  var msg=String(d.error_description||d.msg||d.error||"");
+  return{ok:false,status:r.status,banned:/ban/i.test(msg),invalid:r.status===400||r.status===401||r.status===403,error:msg};
+}
+var _refreshing=null;
+async function ensureToken(force){
+  var s=getSession();if(!s||!s.refresh_token)return true;
+  if(!force&&s.expires_at-Math.floor(Date.now()/1000)>120)return true;
+  if(_refreshing)return _refreshing;
+  _refreshing=(async function(){
+    try{
+      var r=await fetch(SB_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{"Content-Type":"application/json","apikey":SB_KEY},body:JSON.stringify({refresh_token:s.refresh_token})});
+      if(r.ok){var d=await r.json();var ns=sessFrom(d);ns.user_id=ns.user_id||s.user_id;ns.role=ns.role||s.role;setSession(ns);return true;}
+      if(r.status===400||r.status===401||r.status===403){setSession(null);try{forceLogout("Your session has ended or your access was removed. Please log in again.");}catch(e){}return false;}
+    }catch(e){}
+    return true;
+  })();
+  try{return await _refreshing;}finally{_refreshing=null;}
+}
 
 function sbGet(tbl){
   return fetch(SB_URL+"/rest/v1/"+tbl+"?select=*&limit=10000",{headers:SBH})
@@ -338,7 +373,7 @@ function sbUploadPhotoRaw(b64,mime,filenameHint){
   var path=(filenameHint||"photo")+"_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)+"."+ext;
   return fetch(SB_URL+"/storage/v1/object/bill-photos/"+path,{
     method:"POST",
-    headers:{"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":mime||"image/jpeg"},
+    headers:{"apikey":SB_KEY,"Authorization":SBH.Authorization,"Content-Type":mime||"image/jpeg"},
     body:arr
   }).then(function(r){
     if(!r.ok){console.warn("Photo upload failed",r.status);return "";}
@@ -1792,14 +1827,35 @@ async function ofStore(user,userId,pw){
 async function ofCheck(user,pw){
   try{var c=JSON.parse(localStorage.getItem("royal_ofl_"+user)||"null");if(!c||typeof crypto==="undefined"||!crypto.subtle)return null;return (await ofHash(user,pw,c.s))===c.h?c.u:false;}catch(e){return null;}
 }
+async function userAdminCall(payload){
+  if(!getSession())return{ok:false,error:"no secure session"};
+  try{var r=await fetch(USER_ADMIN_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SB_KEY,"Authorization":SBH.Authorization},body:JSON.stringify(payload)});var d={};try{d=await r.json();}catch(e){}return r.ok?(d&&d.ok!==undefined?d:{ok:true}):{ok:false,error:(d&&d.error)||("HTTP "+r.status)};}
+  catch(e){return{ok:false,error:String(e&&e.message||e)};}
+}
+async function changeMyPassword(){
+  if(!getSession()){toast("Secure login is not active for this account yet",true);return;}
+  var p1=prompt("New password (at least 8 characters):");if(p1===null)return;
+  if(p1.length<8){toast("Password must be at least 8 characters",true);return;}
+  var p2=prompt("Type the new password again:");if(p2!==p1){toast("The two passwords did not match",true);return;}
+  try{
+    var r=await fetch(SB_URL+"/auth/v1/user",{method:"PUT",headers:{"Content-Type":"application/json","apikey":SB_KEY,"Authorization":SBH.Authorization},body:JSON.stringify({password:p1})});
+    if(r.ok){ofStore(S.user,S.user,p1);toast("Password changed");addAudit("PASSWORD_CHANGE",gU(S.user).name);}
+    else{var d={};try{d=await r.json();}catch(e){}toast("Could not change password: "+((d&&(d.msg||d.error_description))||r.status),true,5000);}
+  }catch(e){toast("Could not reach the server",true);}
+}
+function forceLogout(msg){
+  try{
+    var gone=S.user;S.user=null;S.actAs="";setSession(null);
+    var ap=document.getElementById("app");if(ap)ap.style.display="none";var bn=document.getElementById("bnav");if(bn)bn.style.display="none";
+    var lr=document.getElementById("lr");if(lr)lr.style.display="";try{rLogin();}catch(e2){}
+    toast(msg||"Logged out",true,6000);return gone;
+  }catch(e){return null;}
+}
 function enforceActive(){
   try{
     if(!S.user||ROLE_MAP[S.user]==="director")return false;
     if(U.find(function(u){return u.id===S.user;}))return false;
-    var gone=S.user;ofForget(gone);S.user=null;S.actAs="";
-    var ap=document.getElementById("app");if(ap)ap.style.display="none";var bn=document.getElementById("bnav");if(bn)bn.style.display="none";
-    var lr=document.getElementById("lr");if(lr)lr.style.display="";try{rLogin();}catch(e2){}
-    toast("Your access to this app has been removed by a director.",true,6000);return true;
+    ofForget(S.user);forceLogout("Your access to this app has been removed by a director.");return true;
   }catch(e){return false;}
 }
 function ofForget(user){try{localStorage.removeItem("royal_ofl_"+user);}catch(e){}}
@@ -1826,6 +1882,21 @@ async function diagnoseConn(){
   return "Connection check: "+net+". Database: "+db+". Login function: "+fn+". "+hint;
 }
 async function callAuth(payload){
+  if(payload&&payload.action==="login"){
+    var ra=await authPassword(emailFor(payload.username),payload.password);
+    if(ra.ok){setSession(ra.session);return{ok:true,user_id:ra.session.user_id||String(payload.username||"").trim().toLowerCase(),secure:true};}
+    if(ra.banned)return{ok:false,removed:true,error:"This account has been removed."};
+    if(!(LEGACY_LOGIN_FALLBACK&&ra.invalid))return{ok:false,error:ra.error||"Incorrect username or password"};
+    setSession(null); /* fall through to the old login only while secure logins are being set up */
+  }
+  if(payload&&payload.action==="set_password"&&getSession()){
+    try{
+      var rr=await fetch(USER_ADMIN_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SB_KEY,"Authorization":SBH.Authorization},body:JSON.stringify(payload)});
+      var dd={};try{dd=await rr.json();}catch(e){}
+      if(rr.ok)return dd&&dd.ok?dd:{ok:true};
+      return{ok:false,error:(dd&&dd.error)||("Server said "+rr.status+(rr.status===403?" \u2014 only the account owner can create or reset logins":""))};
+    }catch(e){return{ok:false,error:"Could not reach the user-admin function: "+(e&&e.message||e)};}
+  }
   var controller=new AbortController();
   var timeoutId=setTimeout(function(){controller.abort();},15000);
   var resp;
@@ -1852,7 +1923,7 @@ async function callClaude(payload){
   try{
     resp=await fetch(AI_PROXY_URL,{
       method:"POST",
-      headers:{"Content-Type":"application/json","Authorization":"Bearer "+SB_KEY,"apikey":SB_KEY},
+      headers:{"Content-Type":"application/json","Authorization":SBH.Authorization,"apikey":SB_KEY},
       body:JSON.stringify(payload),
       signal:controller.signal
     });
@@ -2023,8 +2094,9 @@ function renderShell(){
     render();
   }});
   syncBtn.appendChild(el("span",{cls:"nicon"},"⟳"));syncBtn.appendChild(el("span",{cls:"nl"},pendingCount>0?"Sync Now ("+pendingCount+")":"Sync Now"));bot.appendChild(syncBtn);
-  var exitBtn=el("button",{cls:"ni",style:{color:"var(--neg)"},onClick:function(){addAudit("LOGOUT",gU(S.user).name);S.user=null;S.actAs="";document.getElementById("app").style.display="none";document.getElementById("bnav").style.display="none";document.getElementById("lr").style.display="";rLogin();}});
-  exitBtn.appendChild(el("span",{cls:"nicon"},"\u2192"));exitBtn.appendChild(el("span",{cls:"nl"},"Sign Out"));bot.appendChild(exitBtn);
+  var pwBtn=el("button",{cls:"ni",onClick:function(){changeMyPassword();}});pwBtn.appendChild(el("span",{cls:"nicon"},"\uD83D\uDD11"));pwBtn.appendChild(el("span",{cls:"nl"},"Change Password"));
+  var exitBtn=el("button",{cls:"ni",style:{color:"var(--neg)"},onClick:function(){addAudit("LOGOUT",gU(S.user).name);S.user=null;S.actAs="";setSession(null);document.getElementById("app").style.display="none";document.getElementById("bnav").style.display="none";document.getElementById("lr").style.display="";rLogin();}});
+  exitBtn.appendChild(el("span",{cls:"nicon"},"\u2192"));exitBtn.appendChild(el("span",{cls:"nl"},"Sign Out"));bot.appendChild(pwBtn);bot.appendChild(exitBtn);
   sb.appendChild(bot);
   renderTopbar();renderBnav();
 }
@@ -2174,6 +2246,7 @@ async function syncNow(){
   _syncBusy=true;
   try{
     /* push what was saved offline first, so the pull below can never overwrite it */
+    await ensureToken();
     var r=await retryPendingSync();await processPendingPhotos();
     if(S.user)await loadFromSupabase(true);
     if(enforceActive()){_syncBusy=false;updateNetBanner();return;}
@@ -2404,6 +2477,7 @@ function rLogin(){
       return;
     }
 
+    if(result&&result.removed){busy=false;gb.textContent="Enter System";passInp.value="";password="";ofForget(uname);lockNotice.appendChild(el("div",{cls:"al-r"},"This account has been removed. Please contact a director."));return;}
     if(result&&result.ok===false)ofForget(uname);
     if(!result||!result.ok){
       var newCount=(status.failed_count||0)+1;
@@ -6051,7 +6125,7 @@ function rSecurity(){
       var uname=S.fd[FID_CRED].username.trim();
       var pw=S.fd[FID_CRED].password;
       if(!uname){toast("Enter a username",true);return;}
-      if(!pw||pw.length<4){toast("Password must be at least 4 characters",true);return;}
+      if(!pw||pw.length<8){toast("Password must be at least 8 characters",true);return;}
       var result=await callAuth({action:"set_password",username:uname,password:pw,user_id:uidForSave});
       if(result&&result.ok){
         toast(u.name+"'s login saved");
@@ -6738,7 +6812,7 @@ function rTeam(){
     g.appendChild(Fld("Full Name",Inp(fd.name,function(v){fd.name=v;},"text","e.g. Ali Raza")));
     g.appendChild(Fld("Job Title",Inp(fd.jobTitle,function(v){fd.jobTitle=v;},"text","e.g. Supervisor")));
     g.appendChild(Fld("Username (for login)",Inp(fd.username,function(v){fd.username=v;},"text","e.g. ali")));
-    g.appendChild(Fld("Password (min 4 characters)",Inp(fd.password,function(v){fd.password=v;},"password","")));
+    g.appendChild(Fld("Password (min 8 characters)",Inp(fd.password,function(v){fd.password=v;},"password","")));
     g.appendChild(Fld("Language",Sel(fd.lang,function(v){fd.lang=v||"en";},[{v:"en",l:"English"},{v:"ur",l:"Urdu"}])));
     g.appendChild(permCheck("Full access (every page and every permission, shown as Full access)",fd.full,function(v){fd.full=v;render();}));
     if(!fd.full){
@@ -6752,7 +6826,7 @@ function rTeam(){
       var name=(fd.name||"").trim(),uname=(fd.username||"").trim().toLowerCase().replace(/[^a-z0-9_]/g,"");
       if(!name){toast("Enter the name",true);return;}
       if(!uname){toast("Enter a username (letters and numbers)",true);return;}
-      if(!fd.password||fd.password.length<4){toast("Password must be at least 4 characters",true);return;}
+      if(!fd.password||fd.password.length<8){toast("Password must be at least 8 characters",true);return;}
       var taken=U.concat(U_INACTIVE).some(function(u){return u.id===uname||String(u.username||"").toLowerCase()===uname;});
       if(taken){toast("That username is already used",true);return;}
       var res=await callAuth({action:"set_password",username:uname,password:fd.password,user_id:uname});
@@ -6819,7 +6893,7 @@ function rTeam(){
     if(!isDirU){
       var rm=btn("Remove "+u.name+" from the app",function(){
         if(!confirm("Remove "+u.name+"? They will be logged out and can no longer open the app. ALL their entries, ledgers and history stay in the system. You can restore them any time.")){return;}
-        var rec=appUserRec(u);rec.active=false;saveAppUser(rec);addAudit("REMOVE_STAFF",u.name);toast(u.name+" removed");
+        var rec=appUserRec(u);rec.active=false;saveAppUser(rec);userAdminCall({action:"disable",user_id:u.id,username:u.username||u.id}).then(function(x){if(x&&x.ok===false&&x.error!=="no secure session")toast("Removed in the app, but the login could not be locked on the server: "+x.error,true,6000);});addAudit("REMOVE_STAFF",u.name);toast(u.name+" removed");
         set({tab:Object.assign({},S.tab,{teamOpen:""})});
       },"btn-o btn-sm");
       rm.style.cssText+=";margin-top:12px;color:var(--neg);border-color:var(--neg)";
@@ -6835,7 +6909,7 @@ function rTeam(){
     U_INACTIVE.forEach(function(u){
       rb.appendChild(dv({display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid var(--s2)"},
         el("span",{style:{fontWeight:"600",fontSize:"13px"}},u.name),
-        btn("Restore",function(){var rec=appUserRec(u);rec.active=true;saveAppUser(rec);addAudit("RESTORE_STAFF",u.name);toast(u.name+" restored");render();},"btn-g btn-sm")));
+        btn("Restore",function(){var rec=appUserRec(u);rec.active=true;saveAppUser(rec);userAdminCall({action:"enable",user_id:u.id,username:u.username||u.id});addAudit("RESTORE_STAFF",u.name);toast(u.name+" restored");render();},"btn-g btn-sm")));
     });
     w.appendChild(rc);
   }
