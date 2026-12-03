@@ -386,7 +386,8 @@ function updateNetBanner(){
   try{
     var b=document.getElementById("netbar");var off=typeof navigator!=="undefined"&&navigator.onLine===false;var n=getPendingSync().length+_photoPend;
     if(!off&&n===0){if(b&&b.parentNode)b.parentNode.removeChild(b);return;}
-    if(!b){b=document.createElement("div");b.id="netbar";b.style.cssText="position:fixed;left:0;right:0;bottom:64px;z-index:9998;background:rgba(92,72,40,.95);color:#fff;font:600 11px Inter,sans-serif;text-align:center;padding:6px 10px;pointer-events:none;";document.body.appendChild(b);}
+    if(!b){b=document.createElement("div");b.id="netbar";b.style.cssText="position:fixed;left:0;right:0;bottom:64px;z-index:9998;background:rgba(92,72,40,.95);color:#fff;font:600 11px Inter,sans-serif;text-align:center;padding:6px 10px;pointer-events:auto;cursor:pointer;";document.body.appendChild(b);}
+    if(!b._clk){b._clk=1;b.addEventListener("click",showPendingDetails);}
     b.textContent=off?(n?"Offline \u2014 "+n+" item(s) saved on this phone, will upload when you are online":"Offline \u2014 keep working. Everything is saved on this phone and uploads when you are online"):"Syncing \u2014 "+n+" item(s) waiting to upload";
   }catch(e){}
 }
@@ -405,6 +406,23 @@ function queuePendingSync(tbl,payload,isDel){
   list.push(isDel?{tbl:tbl,del:payload,queuedAt:new Date().toISOString()}:{tbl:tbl,payload:payload,queuedAt:new Date().toISOString()});
   savePendingSync(list);updateNetBanner();
 }
+function showPendingDetails(){
+  try{
+    var old=document.getElementById("pendbox");if(old)old.remove();
+    var list=getPendingSync();
+    var o=document.createElement("div");o.id="pendbox";o.style.cssText="position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;";
+    var bx=document.createElement("div");bx.style.cssText="background:#fff;color:#222;border-radius:12px;padding:16px;max-width:520px;width:100%;max-height:80vh;overflow:auto;font:13px Inter,sans-serif;";
+    var h="<div style='font-weight:700;font-size:15px;margin-bottom:8px'>Waiting to upload ("+list.length+")</div>";
+    if(!list.length)h+="<div>Nothing is waiting.</div>";
+    list.forEach(function(it){var p=it.payload||{};h+="<div style='border:1px solid #ddd;border-radius:8px;padding:8px;margin-bottom:6px'><b>"+(it.tbl||"")+"</b> "+(it.del?"(delete)":"")+" <span style='color:#888'>"+(p.particulars||p.title||p.name||p.id||it.del||"").toString().slice(0,60).replace(/</g,"&lt;")+"</span><div style='color:#b00;margin-top:4px;word-break:break-word'>"+((it.err||"not tried yet").replace(/</g,"&lt;"))+"</div></div>";});
+    h+="<div style='display:flex;gap:8px;margin-top:10px'><button id='pb_retry' style='flex:1;padding:10px;border-radius:8px;border:0;background:#5c4828;color:#fff;font-weight:600'>Retry now</button><button id='pb_disc' style='flex:1;padding:10px;border-radius:8px;border:1px solid #b00;background:#fff;color:#b00;font-weight:600'>Discard stuck items</button><button id='pb_close' style='padding:10px;border-radius:8px;border:1px solid #ccc;background:#fff'>Close</button></div>";
+    h+="<div style='color:#888;margin-top:8px;font-size:11px'>Discard only removes the waiting upload from this phone; entries already visible in the app stay on this phone.</div>";
+    bx.innerHTML=h;o.appendChild(bx);document.body.appendChild(o);
+    document.getElementById("pb_close").onclick=function(){o.remove();};
+    document.getElementById("pb_retry").onclick=async function(){this.textContent="Trying...";await retryPendingSync();o.remove();updateNetBanner();showPendingDetails();};
+    document.getElementById("pb_disc").onclick=function(){if(confirm("Discard "+list.length+" stuck upload(s) from this phone?")){savePendingSync([]);o.remove();updateNetBanner();}};
+  }catch(e){}
+}
 var _retrying=false;
 async function retryPendingSync(){
   if(_retrying)return {attempted:0,succeeded:0};
@@ -418,14 +436,14 @@ async function retryPendingSyncInner(list){
   for(var i=0;i<list.length;i++){
     var item=list[i];
     try{
-      if(item.del){var dr=await fetch(SB_URL+"/rest/v1/"+item.tbl+"?id=eq."+encodeURIComponent(item.del),{method:"DELETE",headers:SBH});if(dr.ok)succeeded++;else stillFailed.push(item);continue;}
+      if(item.del){var dr=await fetch(SB_URL+"/rest/v1/"+item.tbl+"?id=eq."+encodeURIComponent(item.del),{method:"DELETE",headers:SBH});if(dr.ok)succeeded++;else{item.err=dr.status+" "+(await dr.text().catch(function(){return "";})).slice(0,220);stillFailed.push(item);}continue;}
       var resp=await fetch(SB_URL+"/rest/v1/"+item.tbl+"?on_conflict=id",{
         method:"POST",
         headers:Object.assign({},SBH,{"Prefer":"resolution=merge-duplicates,return=minimal"}),
         body:JSON.stringify([item.payload])
       });
-      if(resp.ok)succeeded++;else stillFailed.push(item);
-    }catch(e){stillFailed.push(item);}
+      if(resp.ok){succeeded++;}else{item.err=resp.status+" "+(await resp.text().catch(function(){return "";})).slice(0,220);stillFailed.push(item);}
+    }catch(e){item.err="Network: "+(e&&e.message||e);stillFailed.push(item);}
   }
   savePendingSync(stillFailed);
   return {attempted:list.length,succeeded:succeeded};
@@ -2185,6 +2203,7 @@ function entryName(e,ix){
   var rc=sib.find(function(x){return x.t==="receipt";});if(rc)return rc.r.client;
   return "";
 }
+function ledCompact(){try{var v=localStorage.getItem("r7_ledcompact");if(v==="1")return true;if(v==="0")return false;}catch(e){}return typeof window!=="undefined"&&window.innerWidth<700;}
 function LedgerTable(rows,showPerson,canEditFn,desc){
   desc=!!desc;var nameIx=buildNameIdx();
   if(!rows||!rows.length)return el("div",{style:{textAlign:"center",padding:"30px",color:"var(--ink4)",fontSize:"12px"}},"No entries");
@@ -2232,10 +2251,13 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     var footCols=cols2.length-2;
     printStatement("General Ledger","<table><thead><tr>"+headHtml+"</tr></thead><tbody>"+bodyHtml+"</tbody><tfoot><tr><td colspan='"+footCols+"'>TOTAL</td><td style='text-align:right'>"+Rs(totDr)+"</td><td style='text-align:right'>"+Rs(totCr)+"</td></tr></tfoot></table>");
   },"btn-o btn-sm"));
+  var compact=ledCompact();
+  actRow.appendChild(btn(compact?"Full table":"Phone view",function(){try{localStorage.setItem("r7_ledcompact",compact?"0":"1");}catch(e){}render();},"btn-o btn-sm"));
   w.appendChild(actRow);
   var thead=el("thead",{},el("tr",{}));
   var anyEditable=rows.some(function(r){return editCheck(r);});
   var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Name","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]).concat(canReorder()?["\u21C5"]:[]);
+  if(compact)cols=["Date","Account / Details","Debit","Credit","Balance"];
   cols.forEach(function(c){var thLabel=["Debit","Credit","Balance"].includes(c)?c+" (Rs)":c;var th=el("th",{},thLabel);if(["Debit","Credit","Balance","Qty"].includes(c))th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
   var tbody=el("tbody",{});
   rows.forEach(function(r,i){
@@ -2272,9 +2294,31 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
       tr.appendChild(ec);
     }
     if(canReorder()){var mvc=el("td",{});mvc.appendChild(RowTools("cb",chronoRows,desc?rows.length-1-i:i,{desc:desc}));tr.appendChild(mvc);}
+    if(compact){
+      var cs=Array.prototype.slice.call(tr.children),o=showPerson?1:0;
+      var cT=el("tr",{cls:tr.className});cT.style.cursor="pointer";
+      var dC=cs[1];dC.style.fontSize="11px";cT.appendChild(dC);
+      var det=el("td",{style:{minWidth:"110px"}});
+      det.appendChild(el("div",{style:{fontWeight:"600",fontSize:"13px"}},r.account||"\u2014"));
+      var l2=[r.subAccount,entryName(r,nameIx)].filter(Boolean).join(" \u2022 ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
+      if(r.particulars)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)"}},r.particulars));
+      cT.appendChild(det);
+      [cs[10+o],cs[11+o],cs[12+o]].forEach(function(c){c.style.fontSize="13px";c.style.padding="6px 4px";cT.appendChild(c);});
+      var dT=el("tr",{});dT.style.display="none";var dtd=el("td",{colspan:"5",style:{background:"var(--bg2)",fontSize:"12px"}});
+      var info=[];if(r.cbNo)info.push("CB# "+r.cbNo);if(r.billNo)info.push("Bill# "+r.billNo);if(r.area)info.push("Area "+r.area);if(r.qty)info.push("Qty "+r.qty);if(showPerson)info.push(gU(r.person).name);
+      dtd.appendChild(el("div",{style:{marginBottom:"6px"}},info.join("  \u2022  ")));
+      var ar=dv({display:"flex",gap:"10px",alignItems:"center",flexWrap:"wrap"});
+      ar.appendChild(cs[13+o]);ar.appendChild(cs[14+o]);
+      for(var q=15+o;q<cs.length;q++)Array.prototype.slice.call(cs[q].children).forEach(function(n){ar.appendChild(n);});
+      dtd.appendChild(ar);dT.appendChild(dtd);
+      cT.addEventListener("click",function(e){if(e.target.closest("button,a"))return;dT.style.display=dT.style.display==="none"?"table-row":"none";});
+      tbody.appendChild(cT);tbody.appendChild(dT);return;
+    }
     tbody.appendChild(tr);
   });
-  var wrap=el("div",{cls:"tbl-wrap"});wrap.appendChild(el("table",{},thead,tbody));w.appendChild(wrap);return w;
+  var wrap=el("div",{cls:"tbl-wrap"});var tblE=el("table",{},thead,tbody);if(compact)tblE.style.width="100%";wrap.appendChild(tblE);
+  if(compact)w.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)",margin:"0 0 6px"}},"Tap any entry for bill no., status, photo and edit. \u201CFull table\u201D shows every column."));
+  w.appendChild(wrap);return w;
 }
 
 /* LOGIN */
