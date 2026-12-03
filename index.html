@@ -2204,6 +2204,7 @@ function entryName(e,ix){
   var rc=sib.find(function(x){return x.t==="receipt";});if(rc)return rc.r.client;
   return "";
 }
+function ledCompact(){try{var v=localStorage.getItem("r7_ledcompact");if(v==="1")return true;if(v==="0")return false;}catch(e){}return typeof window!=="undefined"&&window.innerWidth<700;}
 function LedgerTable(rows,showPerson,canEditFn,desc){
   desc=!!desc;var nameIx=buildNameIdx();
   if(!rows||!rows.length)return el("div",{style:{textAlign:"center",padding:"30px",color:"var(--ink4)",fontSize:"12px"}},"No entries");
@@ -2251,10 +2252,13 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     var footCols=cols2.length-2;
     printStatement("General Ledger","<table><thead><tr>"+headHtml+"</tr></thead><tbody>"+bodyHtml+"</tbody><tfoot><tr><td colspan='"+footCols+"'>TOTAL</td><td style='text-align:right'>"+Rs(totDr)+"</td><td style='text-align:right'>"+Rs(totCr)+"</td></tr></tfoot></table>");
   },"btn-o btn-sm"));
+  var compact=ledCompact();
+  actRow.appendChild(btn(compact?"Full table":"Phone view",function(){try{localStorage.setItem("r7_ledcompact",compact?"0":"1");}catch(e){}render();},"btn-o btn-sm"));
   w.appendChild(actRow);
   var thead=el("thead",{},el("tr",{}));
   var anyEditable=rows.some(function(r){return editCheck(r);});
   var cols=["#","Date"].concat(showPerson?["Person"]:[]).concat(["CB#","Account","Sub","Area","Qty","Bill#","Name","Particulars","Debit","Credit","Balance","Status","Bill"]).concat(anyEditable?[""]:[]).concat(canReorder()?["\u21C5"]:[]);
+  if(compact)cols=["Date","Account / Details","Debit","Credit","Balance"];
   cols.forEach(function(c){var thLabel=["Debit","Credit","Balance"].includes(c)?c+" (Rs)":c;var th=el("th",{},thLabel);if(["Debit","Credit","Balance","Qty"].includes(c))th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
   var tbody=el("tbody",{});
   rows.forEach(function(r,i){
@@ -2291,9 +2295,31 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
       tr.appendChild(ec);
     }
     if(canReorder()){var mvc=el("td",{});mvc.appendChild(RowTools("cb",chronoRows,desc?rows.length-1-i:i,{desc:desc}));tr.appendChild(mvc);}
+    if(compact){
+      var cs=Array.prototype.slice.call(tr.children),o=showPerson?1:0;
+      var cT=el("tr",{cls:tr.className});cT.style.cursor="pointer";
+      var dC=cs[1];dC.style.fontSize="11px";cT.appendChild(dC);
+      var det=el("td",{style:{minWidth:"110px"}});
+      det.appendChild(el("div",{style:{fontWeight:"600",fontSize:"13px"}},r.account||"\u2014"));
+      var l2=[r.subAccount,entryName(r,nameIx)].filter(Boolean).join(" \u2022 ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
+      if(r.particulars)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)"}},r.particulars));
+      cT.appendChild(det);
+      [cs[10+o],cs[11+o],cs[12+o]].forEach(function(c){c.style.fontSize="13px";c.style.padding="6px 4px";cT.appendChild(c);});
+      var dT=el("tr",{});dT.style.display="none";var dtd=el("td",{colspan:"5",style:{background:"var(--bg2)",fontSize:"12px"}});
+      var info=[];if(r.cbNo)info.push("CB# "+r.cbNo);if(r.billNo)info.push("Bill# "+r.billNo);if(r.area)info.push("Area "+r.area);if(r.qty)info.push("Qty "+r.qty);if(showPerson)info.push(gU(r.person).name);
+      dtd.appendChild(el("div",{style:{marginBottom:"6px"}},info.join("  \u2022  ")));
+      var ar=dv({display:"flex",gap:"10px",alignItems:"center",flexWrap:"wrap"});
+      ar.appendChild(cs[13+o]);ar.appendChild(cs[14+o]);
+      for(var q=15+o;q<cs.length;q++)Array.prototype.slice.call(cs[q].children).forEach(function(n){ar.appendChild(n);});
+      dtd.appendChild(ar);dT.appendChild(dtd);
+      cT.addEventListener("click",function(e){if(e.target.closest("button,a"))return;dT.style.display=dT.style.display==="none"?"table-row":"none";});
+      tbody.appendChild(cT);tbody.appendChild(dT);return;
+    }
     tbody.appendChild(tr);
   });
-  var wrap=el("div",{cls:"tbl-wrap"});wrap.appendChild(el("table",{},thead,tbody));w.appendChild(wrap);return w;
+  var wrap=el("div",{cls:"tbl-wrap"});var tblE=el("table",{},thead,tbody);if(compact)tblE.style.width="100%";wrap.appendChild(tblE);
+  if(compact)w.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)",margin:"0 0 6px"}},"Tap any entry for bill no., status, photo and edit. \u201CFull table\u201D shows every column."));
+  w.appendChild(wrap);return w;
 }
 
 /* LOGIN */
