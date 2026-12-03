@@ -2136,16 +2136,16 @@ document.addEventListener("focusout",function(){setTimeout(function(){if(_pendin
 /* AUTO-SYNC — pulls from Supabase every 25 seconds so directors see staff entries without manual refresh */
 var _syncBusy=false;
 async function syncNow(){
-  if(_syncBusy||!S.user)return;
+  if(_syncBusy)return;
   if(typeof navigator!=="undefined"&&navigator.onLine===false){updateNetBanner();return;}
   _syncBusy=true;
   try{
     /* push what was saved offline first, so the pull below can never overwrite it */
     var r=await retryPendingSync();await processPendingPhotos();
-    await loadFromSupabase(true);
+    if(S.user)await loadFromSupabase(true);
     if(r&&r.attempted&&r.succeeded===r.attempted)toast("Back online \u2014 "+r.succeeded+" saved item(s) uploaded",false,3000);
   }catch(e){console.warn("syncNow",e);}
-  _syncBusy=false;updateNetBanner();safeRender();
+  _syncBusy=false;updateNetBanner();if(S.user)safeRender();
 }
 try{window.addEventListener("online",function(){setTimeout(syncNow,800);});window.addEventListener("offline",updateNetBanner);}catch(e){}
 var _syncTimer=null;
@@ -2935,7 +2935,7 @@ function rAddCB(){
   if(canUrdu())w.appendChild(LangToggle());
   if(isDir)w.appendChild(el("div",{cls:"al-b"},"Director entry — posts directly to ledger"));
 
-  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"payVendor",l:"Pay Vendor"},{v:"payContr",l:"Pay Contractor"},{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"take",l:isUr?"کسی سے نقد رقم لیں":"Take Cash from Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}];
+  var typeOpts=[{v:"expense",l:isUr?"خرچہ / اکاؤنٹ اندراج":"Expense / Account Entry"},{v:"payVendor",l:"Pay Vendor"},{v:"payContr",l:"Pay Contractor"},{v:"bulk",l:"Bulk Entry (Excel style)"}].concat((ROLE_MAP[S.user]==="director"||ROLE_MAP[S.user]==="danish")?myCompanies().map(function(co){return{v:"cp_"+co,l:"Client Proceeds \u2014 "+companyName(co)};}):[]).concat([{v:"give",l:isUr?"نقد رقم کسی کو دیں":"Give Cash to Team Member"},{v:"take",l:isUr?"کسی سے نقد رقم لیں":"Take Cash from Team Member"},{v:"transfer",l:isUr?"دو اکاؤنٹس کے درمیان منتقلی":"Transfer Between Accounts"},{v:"chq",l:isUr?"چیک جاری کریں":"Issue Cheque"},{v:"dep",l:isUr?"جمع کروائیں":"Bank Deposit"},{v:"bankxfer",l:isUr?"بینک آن لائن منتقلی":"Bank Online Transfer"}]);
   var onType=function(v){
     if(v==="chq"||v==="dep"||v==="bankxfer"){set({view:"bank",tab:Object.assign({},S.tab,{bank:v==="chq"?"chq":v==="dep"?"dep":"xfer"})});return;}
     fd.mode=v;render();
@@ -2943,6 +2943,8 @@ function rAddCB(){
   var typeRow=el("div",{cls:"typechips"});
   typeOpts.forEach(function(o){typeRow.appendChild(el("button",{cls:"tchip"+(fd.mode===o.v?" on":""),type:"button",onClick:function(){onType(o.v);}},o.l));});
   w.appendChild(Fld(isUr?"قسم":"Entry Type",typeRow));
+  if(fd.mode==="bulk"){var wrapB=el("div",{});wrapB.appendChild(w);wrapB.appendChild(rBulkEntry());return wrapB;}
+  if(/^cp_/.test(fd.mode||"")){var wrapC=el("div",{});wrapC.appendChild(w);wrapC.appendChild(rClientProceeds(fd.mode.slice(3)));return wrapC;}
   if(fd.mode==="payVendor"||fd.mode==="payContr"){var wrapP=el("div",{});wrapP.appendChild(w);wrapP.appendChild(rPayOut(fd.mode,fd,isUr));return wrapP;}
 
   if(fd.mode==="transfer"){
@@ -6228,6 +6230,109 @@ function rTasks(){
   });
   return w;
 }
+async function issueClientReceipt(fr,FR,cn,amt){
+  var role=ROLE_MAP[S.user];
+  var photo=await uploadProof(FR,"clientrcpt");
+  var isDirR=role==="director"||role==="danish";var no=nCBNo();var link=uid();var rno=nextReceiptNo(fr.company);
+  var row={id:uid(),company:fr.company,person:fr.by||actor(),date:fr.date||today(),account:cn,subAccount:"Client Receipt",area:"",qty:"",billNo:no,particulars:"Received from "+cn+" ("+rno+(fr.mode==="Cheque"?", cheque"+(fr.chequeNo?" "+fr.chequeNo:""):", cash")+")"+(fr.note?" \u2014 "+fr.note:""),particularsUr:"",vendorName:"",debit:0,credit:amt,status:isDirR?"posted":"awaiting_approval",bill_photo:photo,filed:true,rejection:"",cbNo:no,siteNo:"",linkId:link,created:now2(),approvedBy:isDirR?S.user:"",editedBy:"",editedAt:""};
+  var rcp={id:uid(),no:rno,company:fr.company,client:cn,amount:amt,date:fr.date||today(),mode:fr.mode,chequeNo:fr.chequeNo||"",bank:fr.bank||"",note:fr.note||"",receivedBy:fr.by||actor(),linkId:link,created:now2()};
+  S.cb=[...S.cb,row];S.receipts=[...S.receipts,rcp];svRow("cb","r7_cb",row);svRow("receipts","r7_rcp",rcp);
+  addAudit("CLIENT_RECEIPT",rno+" "+cn+" Rs "+amt);
+  return rcp;
+}
+function parseBulkDate(t){t=(t||"").trim();if(!t)return "";var m;
+  if(m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return m[1]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2);
+  if(m=t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/)){var y=m[3].length===2?"20"+m[3]:m[3];return y+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[1]).slice(-2);}
+  var d=new Date(t);if(!isNaN(d)){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2);}return "";}
+function rBulkEntry(){
+  var w=el("div",{});var isDir=ROLE_MAP[S.user]==="director";
+  if(!S.fd.bulk)S.fd.bulk={rows:[]};var B=S.fd.bulk;
+  function blank(prev){return{date:prev?prev.date:today(),account:"",sub:"",vendor:"",part:"",out:"",inn:""};}
+  while(B.rows.length<10)B.rows.push(blank(B.rows[B.rows.length-1]));
+  var c=Card("Bulk Entry — fill like Excel");var b=c.querySelector(".cb");
+  b.appendChild(el("div",{cls:"al-b"},"Type one entry per row, or copy rows from Excel and paste into any cell (column order: Date, Account/Site, Sub Account, Name, Description, Paid Out, Received). Empty rows are ignored. Press Enter to go down a row."));
+  var dlA=el("datalist",{id:"dl_bk_a"});effectiveAccounts().forEach(function(a){dlA.appendChild(el("option",{value:a}));});
+  var dlS=el("datalist",{id:"dl_bk_s"});effectiveSubs().forEach(function(a){dlS.appendChild(el("option",{value:a}));});
+  var dlV=el("datalist",{id:"dl_bk_v"});S.vendors.map(function(v){return v.name;}).concat(S.contractors.map(function(v){return v.name;})).forEach(function(a){dlV.appendChild(el("option",{value:a}));});
+  b.appendChild(dlA);b.appendChild(dlS);b.appendChild(dlV);
+  var sum=el("div",{style:{fontSize:"13px",fontWeight:"700",margin:"8px 0"}},"");
+  var tw=el("div",{style:{overflowX:"auto",border:"1px solid var(--line)",borderRadius:"8px"}});
+  var tbl=el("table",{style:{borderCollapse:"collapse",width:"100%",minWidth:"860px"}});
+  var th=el("tr",{});["#","Date","Account / Site","Sub Account","Name","Description","Paid Out","Received",""].forEach(function(h){th.appendChild(el("th",{style:{fontSize:"11px",textAlign:"left",padding:"6px",background:"var(--bg2)",whiteSpace:"nowrap"}},h));});
+  tbl.appendChild(el("thead",{},th));var tb=el("tbody",{});tbl.appendChild(tb);
+  var COLS=[{k:"date",t:"date",w:"128px"},{k:"account",l:"dl_bk_a",w:"150px"},{k:"sub",l:"dl_bk_s",w:"130px"},{k:"vendor",l:"dl_bk_v",w:"130px"},{k:"part",w:"220px"},{k:"out",t:"number",w:"100px"},{k:"inn",t:"number",w:"100px"}];
+  function isEmpty(r){return !(r.account||r.sub||r.vendor||r.part||parseFloat(r.out)||parseFloat(r.inn));}
+  function upd(){var n=0,o=0,i=0,bad=0;B.rows.forEach(function(r){if(isEmpty(r))return;n++;o+=parseFloat(r.out)||0;i+=parseFloat(r.inn)||0;if(!r.part||!r.account||!((parseFloat(r.out)||0)+(parseFloat(r.inn)||0)))bad++;});
+    sum.textContent=n+" entries • Paid out Rs "+num(o)+" • Received Rs "+num(i)+(bad?" • "+bad+" incomplete (need account, description, amount)":"");sum.style.color=bad?"var(--neg)":"inherit";}
+  var rowEls=[];
+  function build(idx){var r=B.rows[idx];var tr=el("tr",{});rowEls[idx]=tr;
+    tr.appendChild(el("td",{style:{padding:"2px 6px",fontSize:"11px",color:"var(--ink4)"}},String(idx+1)));
+    COLS.forEach(function(cl,ci){var inp=el("input",{type:cl.t||"text",value:String(r[cl.k]||""),style:{width:cl.w,padding:"6px",border:"1px solid var(--line)",borderRadius:"4px",background:"var(--bg)",color:"inherit",fontSize:"13px"}});
+      if(cl.l)inp.setAttribute("list",cl.l);inp.setAttribute("data-r",idx);inp.setAttribute("data-c",ci);
+      if(cl.t==="number")inp.setAttribute("inputmode","decimal");
+      inp.addEventListener("input",function(){r[cl.k]=inp.value;if(cl.k==="date"){for(var j=idx+1;j<B.rows.length;j++){if(isEmpty(B.rows[j])&&!B.rows[j]._d){B.rows[j].date=inp.value;}}}upd();
+        if(idx===B.rows.length-1&&!isEmpty(r)){B.rows.push(blank(r));build(B.rows.length-1);}});
+      inp.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();var nx=tb.querySelector('[data-r="'+(idx+1)+'"][data-c="'+ci+'"]');if(nx)nx.focus();}});
+      inp.addEventListener("paste",function(e){var t=(e.clipboardData||window.clipboardData).getData("text");if(!t||(t.indexOf("\t")<0&&t.indexOf("\n")<0))return;e.preventDefault();
+        var lines=t.replace(/\r/g,"").split("\n").filter(function(x,i,a){return x.length||i<a.length-1;});if(lines.length&&lines[lines.length-1]==="")lines.pop();
+        var order=["date","account","sub","vendor","part","out","inn"];
+        lines.forEach(function(ln,li){var cells=ln.split("\t");var ri=idx+li;while(B.rows.length<=ri)B.rows.push(blank(B.rows[B.rows.length-1]));var rr=B.rows[ri];
+          cells.forEach(function(cv,k){var key=order[ci+k];if(!key)return;cv=cv.trim();if(key==="date")cv=parseBulkDate(cv)||cv;if(key==="out"||key==="inn")cv=cv.replace(/[^\d.\-]/g,"");rr[key]=cv;rr._d=1;});});
+        toast(lines.length+" row(s) pasted");render();});
+      tr.appendChild(el("td",{style:{padding:"2px"}},inp));});
+    var x=el("button",{type:"button",style:{border:"0",background:"none",color:"var(--neg)",cursor:"pointer",fontSize:"16px"},onClick:function(){B.rows[idx]=blank(B.rows[idx-1]);render();}},"×");
+    tr.appendChild(el("td",{},x));tb.appendChild(tr);}
+  B.rows.forEach(function(_,i){build(i);});
+  tw.appendChild(tbl);b.appendChild(tw);b.appendChild(sum);upd();
+  var acts=el("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"8px"}});
+  acts.appendChild(btn("+ 5 rows",function(){for(var i=0;i<5;i++)B.rows.push(blank(B.rows[B.rows.length-1]));render();},"btn-o btn-sm"));
+  acts.appendChild(btn("Clear all",function(){S.fd.bulk={rows:[]};render();},"btn-o btn-sm"));
+  b.appendChild(acts);
+  b.appendChild(btn("Save All Entries",async function(){
+    var rows=B.rows.filter(function(r){return !isEmpty(r);});
+    if(!rows.length){toast("Nothing to save",true);return;}
+    var bad=rows.filter(function(r){return !r.part||!r.account||!(((parseFloat(r.out)||0)+(parseFloat(r.inn)||0))>0)||((parseFloat(r.out)||0)>0&&(parseFloat(r.inn)||0)>0);});
+    if(bad.length){toast(bad.length+" row(s) incomplete — each needs account, description and one amount",true,4000);return;}
+    var status=isDir?"posted":"awaiting_approval";var n=0;
+    rows.forEach(function(r){var acct=r.account.trim(),sub=(r.sub||"").trim();
+      if(isDir&&!effectiveAccounts().some(function(a){return a.toLowerCase()===acct.toLowerCase();}))addCustomAccount(acct);
+      if(isDir&&sub&&!effectiveSubs().some(function(a){return a.toLowerCase()===sub.toLowerCase();}))addCustomSub(sub);
+      var fd2={account:acct,sub:sub,vendor:(r.vendor||"").trim()};
+      var no=nCBNo();var isSite=CSITES.includes(acct);var sn=isSite?nSNo(acct):"";
+      var row={id:uid(),company:entryCompany(fd2),person:actor(),date:parseBulkDate(r.date)||today(),account:acct,subAccount:sub,area:"",qty:"",billNo:isSite?sn:no,particulars:r.part.trim(),particularsUr:"",vendorName:fd2.vendor,debit:parseFloat(r.out)||0,credit:parseFloat(r.inn)||0,status:status,bill_photo:"",filed:isDir,rejection:"",cbNo:no,siteNo:sn,created:now2(),approvedBy:isDir?S.user:"",editedBy:"",editedAt:""};
+      S.cb=[...S.cb,row];svRow("cb","r7_cb",row);n++;});
+    addAudit(isDir?"DIRECT_POST":"SUBMIT","BULK "+n+" entries");
+    S.fd.bulk={rows:[]};toast(n+" entries saved"+(isDir?"":" — sent for approval"));render();
+  },"btn-g btn-full"));
+  w.appendChild(c);return w;
+}
+function rClientProceeds(co){
+  var w=el("div",{});var FR="cp_"+co;
+  if(!S.fd[FR])S.fd[FR]={company:co,client:"",amount:"",date:today(),mode:"Cash",chequeNo:"",bank:"",by:actor(),note:""};var fr=S.fd[FR];fr.company=co;if(!fr.by)fr.by=actor();
+  var last=S.tab.cpLast&&S.receipts.find(function(r){return r.id===S.tab.cpLast&&r.company===co;});
+  if(last){var bn=dv({display:"flex",justifyContent:"space-between",alignItems:"center",gap:"8px",padding:"10px 12px",marginBottom:"10px",background:"rgba(80,120,80,.12)",border:"1px solid var(--pos)",borderRadius:"8px"},el("span",{style:{fontSize:"13px",fontWeight:"600"}},"Receipt "+last.no+" created \u2014 Rs "+num(last.amount)+" from "+last.client));bn.appendChild(btn("Print / Save PDF",function(){printReceipt(last);},"btn-g btn-sm"));w.appendChild(bn);}
+  var c=Card("Client Proceeds \u2014 "+companyName(co));var b=c.querySelector(".cb");
+  var names=Array.from(new Set(S.clientInv.filter(function(x){return x.company===co;}).map(function(x){return x.client;}).concat(S.receipts.filter(function(x){return x.company===co;}).map(function(x){return x.client;}),S.doorProjects.map(function(p){return co==="tdc"?p.client:"";})).filter(Boolean))).sort();
+  var dl=el("datalist",{id:"dl_cp_"+co});names.forEach(function(n){dl.appendChild(el("option",{value:n}));});b.appendChild(dl);
+  b.appendChild(el("div",{cls:"al-b"},"Money received from a client for "+companyName(co)+". It goes onto the client's ledger and into the receiver's cash, and a numbered receipt is created for you to print and send."));
+  var g=el("div",{cls:"fg"});
+  g.appendChild(Fld("Client",Inp(fr.client,function(v){fr.client=v;},"text","Client name","dl_cp_"+co)));
+  g.appendChild(Fld("Amount (Rs)",Inp(fr.amount,function(v){fr.amount=v;},"number","0")));
+  g.appendChild(Fld("Date",Inp(fr.date,function(v){fr.date=v;},"date")));
+  g.appendChild(Fld("Paid by",Sel(fr.mode,function(v){fr.mode=v;render();},[{v:"Cash",l:"Cash"},{v:"Cheque",l:"Cheque"}])));
+  if(fr.mode==="Cheque"){g.appendChild(Fld("Cheque No.",Inp(fr.chequeNo,function(v){fr.chequeNo=v;},"text")));g.appendChild(Fld("Bank",Inp(fr.bank,function(v){fr.bank=v;},"text","Client's bank")));}
+  g.appendChild(Fld("Received by (goes into their cash)",Sel(fr.by,function(v){fr.by=v;},U.map(function(u){return{v:u.id,l:u.name};}))));
+  b.appendChild(g);b.appendChild(Fld("Against / For",Inp(fr.note,function(v){fr.note=v;},"text","e.g. 2nd instalment, door order P-274")));
+  b.appendChild(PhotoZone(FR,"Photo of cheque / proof (optional)"));
+  b.appendChild(btn("Save & Create Receipt",async function(){
+    var cn=(fr.client||"").trim();var amt=parseFloat(fr.amount);
+    if(!cn||!amt||amt<=0){toast("Enter client and amount",true);return;}
+    var rcp=await issueClientReceipt(fr,FR,cn,amt);
+    S.fd[FR]={company:co,client:"",amount:"",date:today(),mode:"Cash",chequeNo:"",bank:"",by:fr.by,note:""};
+    toast("Receipt "+rcp.no+" created");set({tab:Object.assign({},S.tab,{cpLast:rcp.id})});
+  },"btn-g btn-full"));
+  w.appendChild(c);return w;
+}
 function rClientLedger(){
   var role=ROLE_MAP[S.user];var isMgr=role==="director"||role==="danish";var isDirC=role==="director";
   var w=el("div",{});
@@ -6289,12 +6394,7 @@ function rClientLedger(){
   rb.appendChild(btn("Save & Create Receipt",async function(){
     var cn=(fr.client||"").trim();var amt=parseFloat(fr.amount);
     if(!cn||!amt||amt<=0){toast("Enter client and amount",true);return;}
-    var photo=await uploadProof(FR,"clientrcpt");
-    var isDirR=role==="director"||role==="danish";var no=nCBNo();var link=uid();var rno=nextReceiptNo(fr.company);
-    var row={id:uid(),company:fr.company,person:fr.by||actor(),date:fr.date||today(),account:cn,subAccount:"Client Receipt",area:"",qty:"",billNo:no,particulars:"Received from "+cn+" ("+rno+(fr.mode==="Cheque"?", cheque"+(fr.chequeNo?" "+fr.chequeNo:""):", cash")+")"+(fr.note?" \u2014 "+fr.note:""),particularsUr:"",vendorName:"",debit:0,credit:amt,status:isDirR?"posted":"awaiting_approval",bill_photo:photo,filed:true,rejection:"",cbNo:no,siteNo:"",linkId:link,created:now2(),approvedBy:isDirR?S.user:"",editedBy:"",editedAt:""};
-    var rcp={id:uid(),no:rno,company:fr.company,client:cn,amount:amt,date:fr.date||today(),mode:fr.mode,chequeNo:fr.chequeNo||"",bank:fr.bank||"",note:fr.note||"",receivedBy:fr.by||actor(),linkId:link,created:now2()};
-    S.cb=[...S.cb,row];S.receipts=[...S.receipts,rcp];svRow("cb","r7_cb",row);svRow("receipts","r7_rcp",rcp);
-    addAudit("CLIENT_RECEIPT",rno+" "+cn+" Rs "+amt);
+    var rcp=await issueClientReceipt(fr,FR,cn,amt);var rno=rcp.no;
     S.fd[FR]={company:fr.company,client:cn,amount:"",date:today(),mode:"Cash",chequeNo:"",bank:"",by:fr.by,note:""};toast("Receipt "+rno+" created");set({tab:Object.assign({},S.tab,{clSel:cn,clLast:rcp.id})});
   },"btn-g btn-full"));
   w.appendChild(rc);
@@ -6717,6 +6817,7 @@ function rPage(view){
 /* Offline app shell: lets the app open with no signal (needs sw.js uploaded beside index.html) */
 try{if("serviceWorker" in navigator&&location.protocol==="https:"){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){});});}}catch(e){}
 try{idbAll().then(function(a){_photoPend=a.length;updateNetBanner();}).catch(function(){});}catch(e){}
+try{setTimeout(syncNow,2000);}catch(e){}
 </script>
 </body>
 </html>
