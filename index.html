@@ -1462,6 +1462,49 @@ function cascadeLinked(src,oldAmt,newAmt,newDate){
   });
   return n;
 }
+/* AUTOMATIC LINK REPAIR: a cash payment to a vendor and the vendor-ledger payment for it are one transaction.
+   If they were saved separately (e.g. a weak connection uploaded only one half), join them automatically when the match is unambiguous:
+   same vendor, same amount (within Rs 1), same date, exactly one candidate on each side. Nothing is created or deleted. */
+var _autoRepairBusy=false;
+function orphanVendorPays(){
+  var grp={};S.cb.forEach(function(e){if(e.linkId)grp[e.linkId]=(grp[e.linkId]||0)+1;});
+  var bk={};(S.bank||[]).forEach(function(b){if(b.linkId)bk[b.linkId]=1;});
+  return (S.ventry||[]).filter(function(v){return v.type==="pay"&&(!v.linkId||(!grp[v.linkId]&&!bk[v.linkId]));});
+}
+function lonelyVendorCash(){
+  var cnt=linkCounts();var vn={};(S.vendors||[]).forEach(function(v){vn[String(v.name||"").trim().toLowerCase()]=v;});
+  return S.cb.filter(function(e){
+    if(e.status!=="posted"||!(parseFloat(e.debit||0)>0)||!e.vendorName)return false;
+    if(e.linkId&&cnt[e.linkId]>1)return false;
+    return !!vn[String(e.vendorName).trim().toLowerCase()];
+  });
+}
+function autoRepairLinks(){
+  if(_autoRepairBusy||!S.user||ROLE_MAP[S.user]!=="director")return 0;
+  _autoRepairBusy=true;var fixed=0;
+  try{
+    var pays=orphanVendorPays(),cashes=lonelyVendorCash();
+    var vn={};(S.vendors||[]).forEach(function(v){vn[String(v.name||"").trim().toLowerCase()]=v;});
+    var match=function(e,v){var vend=vn[String(e.vendorName).trim().toLowerCase()];return vend&&vend.id===v.vid&&Math.abs(parseFloat(e.debit||0)-parseFloat(v.amount||0))<1&&(e.date||"")===(v.date||"");};
+    var pairs=[];
+    cashes.forEach(function(e){
+      var c=pays.filter(function(v){return match(e,v);});
+      if(c.length!==1)return;
+      var back=cashes.filter(function(x){return match(x,c[0]);});
+      if(back.length===1)pairs.push([e,c[0]]);
+    });
+    pairs.forEach(function(pr){
+      var e=pr[0],v=pr[1];var lk=v.linkId||uid();
+      var nv=Object.assign({},v,{linkId:lk}),ne=Object.assign({},e,{linkId:lk});
+      S.ventry=S.ventry.map(function(x){return x.id===v.id?nv:x;});
+      S.cb=S.cb.map(function(x){return x.id===e.id?ne:x;});
+      svRow("ventry","r7_ve",nv);svRow("cb","r7_cb",ne);
+      addAudit("AUTO_LINK_VENDOR_PAYMENT",(e.vendorName||"")+" Rs "+e.debit+" "+(e.date||""));
+      fixed++;
+    });
+  }catch(err){console.warn("autoRepairLinks",err);}
+  _autoRepairBusy=false;return fixed;
+}
 function integrityScan(){
   var out=[];function add(sev,kind,msg,fix){out.push({sev:sev,kind:kind,msg:msg,fix:fix||null});}
   var T=[["cb","Cash entry"],["bank","Bank entry"],["ventry","Vendor entry"],["petty","Petty cash"],["vouchers","Voucher"],["cc","Credit card"],["comPay","Commission payment"],["receipts","Receipt"]];
@@ -1487,7 +1530,7 @@ function integrityScan(){
   S.cb.forEach(function(e){
     if(e.status!=="posted"||!e.vendorName||e.linkId||!(parseFloat(e.debit||0)>0))return;
     var v=S.vendors.find(function(x){return x.name.toLowerCase()===e.vendorName.trim().toLowerCase();});
-    if(v)add("check","Cash paid to vendor not on vendor ledger",e.vendorName+": "+lab(e),{label:"Link as payment",run:function(){var lk=uid();var ve={id:uid(),vid:v.id,type:"pay",amount:parseFloat(e.debit),date:e.date,description:"Payment \u2014 "+(e.particulars||""),by:S.user,linkId:lk,created:now2()};var ne=Object.assign({},e,{linkId:lk});S.ventry=[...S.ventry,ve];S.cb=S.cb.map(function(x){return x.id===e.id?ne:x;});svRow("ventry","r7_ve",ve);svRow("cb","r7_cb",ne);addAudit("LINK_VENDOR_PAYMENT",v.name+" Rs "+e.debit);}});
+    if(v)add("check","Cash paid to vendor not on vendor ledger",e.vendorName+": "+lab(e),{label:"Link as payment",run:function(){var ex=orphanVendorPays().find(function(p){return p.vid===v.id&&Math.abs(parseFloat(p.amount||0)-parseFloat(e.debit||0))<1;});if(ex){var lk0=ex.linkId||uid();var nx=Object.assign({},ex,{linkId:lk0}),ne0=Object.assign({},e,{linkId:lk0});S.ventry=S.ventry.map(function(x){return x.id===ex.id?nx:x;});S.cb=S.cb.map(function(x){return x.id===e.id?ne0:x;});svRow("ventry","r7_ve",nx);svRow("cb","r7_cb",ne0);addAudit("LINK_VENDOR_PAYMENT",v.name+" Rs "+e.debit+" (joined existing payment)");return;}var lk=uid();var ve={id:uid(),vid:v.id,type:"pay",amount:parseFloat(e.debit),date:e.date,description:"Payment \u2014 "+(e.particulars||""),by:S.user,linkId:lk,created:now2()};var ne=Object.assign({},e,{linkId:lk});S.ventry=[...S.ventry,ve];S.cb=S.cb.map(function(x){return x.id===e.id?ne:x;});svRow("ventry","r7_ve",ve);svRow("cb","r7_cb",ne);addAudit("LINK_VENDOR_PAYMENT",v.name+" Rs "+e.debit);}});
   });
   S.ventry.forEach(function(v){if(v.type==="pay"&&!v.linkId)add("check","Vendor payment without cash entry","Payment on the vendor ledger is not connected to any cash or bank entry: "+lab(v));});
   S.receipts.forEach(function(r){if(!S.cb.some(function(c){return c.linkId&&c.linkId===r.linkId;}))add("broken","Receipt not in ledger","Receipt "+r.no+" ("+r.client+") has no ledger entry");});
@@ -1495,7 +1538,7 @@ function integrityScan(){
   return out;
 }
 function rIntegrity(){
-  var w=el("div",{});var iss=integrityScan();
+  var w=el("div",{});var _af=autoRepairLinks();if(_af)setTimeout(function(){toast(_af+" entr"+(_af>1?"ies":"y")+" linked automatically");},300);var iss=integrityScan();
   var broken=iss.filter(function(x){return x.sev==="broken";}),chk=iss.filter(function(x){return x.sev==="check";});
   w.appendChild(el("div",{cls:iss.length?(broken.length?"al-r":"al-w"):"al-g",style:{fontWeight:"700",marginBottom:"12px"}},iss.length?(broken.length+" broken link(s), "+chk.length+" to check"):"All entries are connected. Nothing is broken."));
   w.appendChild(el("div",{cls:"al-b"},"This page tests every linked entry: deposits, ATM, transfers, cards, vouchers, petty cash, commissions, receipts, vendor bills and payments. Broken means a linked entry is missing or the amounts differ. Check means it may be fine, but you should look."));
@@ -2076,7 +2119,7 @@ function renderShell(){
     var ok=item.roles.includes(role)||(role==="staff"&&item.roles.includes(S.user))||(item.id==="ldg"&&canOpenLedger(S.user))||(role!=="director"&&userPerms(S.user).views.indexOf(item.id)>=0);
     if(!ok)return;
     var cnt=item.badge?getBadge(item.badge):0;
-    var ni=el("button",{cls:"ni"+(S.view===item.id?" act":""),onClick:function(){document.getElementById("sb").classList.remove("mob");var patch={view:item.id};if(item.id==="doorMat")patch.tab=Object.assign({},S.tab,{doorMatEntered:false});set(patch);}});
+    var ni=el("button",{cls:"ni"+(S.view===item.id?" act":""),onClick:function(){document.getElementById("sb").classList.remove("mob");var patch={view:item.id};if(item.id==="ldg")patch.cbf={lv:"journal",person:"",site:"",search:"",d1:"",d2:""};if(item.id==="doorMat")patch.tab=Object.assign({},S.tab,{doorMatEntered:false});set(patch);}});
     ni.appendChild(el("span",{cls:"nicon"},item.icon));ni.appendChild(el("span",{cls:"nl"},item.l));
     if(cnt>0)ni.appendChild(el("span",{cls:"nb3"},String(cnt)));
     nav.appendChild(ni);
@@ -2129,7 +2172,7 @@ function renderBnav(){
   var row=el("div",{cls:"bnitems"});
   items.forEach(function(item){
     var cnt=getBadge(item.id);
-    var bi=el("button",{cls:"bni"+(S.view===item.id?" act":""),onClick:function(){S.notifOpen=false;renderNotif();set({view:item.id});}});
+    var bi=el("button",{cls:"bni"+(S.view===item.id?" act":""),onClick:function(){S.notifOpen=false;renderNotif();if(item.id==="ldg")set({view:"ldg",cbf:{lv:"journal",person:"",site:"",search:"",d1:"",d2:""}});else set({view:item.id});}});
     bi.appendChild(el("span",{style:{fontSize:"18px"}},item.icon));bi.appendChild(el("span",{},item.l));
     if(cnt>0)bi.appendChild(el("span",{cls:"bni-dot"}));
     row.appendChild(bi);
@@ -2255,6 +2298,7 @@ async function syncNow(){
     var r=await retryPendingSync();await processPendingPhotos();
     if(S.user)await loadFromSupabase(true);
     if(enforceActive()){_syncBusy=false;updateNetBanner();return;}
+    try{autoRepairLinks();}catch(e){}
     if(r&&r.attempted&&r.succeeded===r.attempted)toast("Back online \u2014 "+r.succeeded+" saved item(s) uploaded",false,3000);
   }catch(e){console.warn("syncNow",e);}
   _syncBusy=false;updateNetBanner();if(S.user)safeRender();
@@ -2605,7 +2649,7 @@ function qaCatalog(){
   }
   NAV.forEach(function(item){
     if(item.sep||item.id==="dash"||!navAllowed(item))return;
-    add({id:item.id,l:QA_SHORT[item.id]||item.l,e:item.icon,go:function(){var patch={view:item.id};if(item.id==="doorMat")patch.tab=Object.assign({},S.tab,{doorMatEntered:false});set(patch);}});
+    add({id:item.id,l:QA_SHORT[item.id]||item.l,e:item.icon,go:function(){var patch={view:item.id};if(item.id==="ldg")patch.cbf={lv:"journal",person:"",site:"",search:"",d1:"",d2:""};if(item.id==="doorMat")patch.tab=Object.assign({},S.tab,{doorMatEntered:false});set(patch);}});
   });
   return out;
 }
