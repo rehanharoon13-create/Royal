@@ -3428,44 +3428,40 @@ btns6.appendChild(btn("Post",function(){var chP=[];S.cb=S.cb.map(function(e){if(
    ═══════════════════════════════════════════ */
 
 
-/* Download ALL ledgers: every posted entry the user may see, one section/sheet per person with a running balance (credit - debit), plus an all-entries sheet. */
-function allLedgerData(){
-  var rows=S.cb.filter(function(e){return e.status==="posted"&&canSeePerson(S.user,e.person);}).sort(cmpEntry);
+/* Download exactly what is open on the Ledger page: the current filters (person, site, search, dates, company) and the current tab (General Journal / By Person / By Site). */
+function viewLedgerData(rows,lv){
+  rows=(rows||[]).slice().sort(cmpEntry);
   var money=function(n){return Math.round((parseFloat(n)||0)*100)/100;};
-  var all=rows.map(function(e){return{Date:e.date||"","Cash Book #":e.cbNo||"",Person:gU(e.person).name,Account:e.account||"","Sub Account":e.subAccount||"",Name:e.vendorName||"",Particulars:e.particulars||"","Bill #":e.billNo||"",Debit:money(e.debit),Credit:money(e.credit)};});
-  var per=[];
-  U.forEach(function(u){
-    if(!canSeePerson(S.user,u.id))return;
-    var mine=rows.filter(function(e){return e.person===u.id;});if(!mine.length)return;
-    var bal=0;
-    per.push({name:u.name,rows:mine.map(function(e){bal+=money(e.credit)-money(e.debit);return{Date:e.date||"","Cash Book #":e.cbNo||"",Account:e.account||"","Sub Account":e.subAccount||"",Name:e.vendorName||"",Particulars:e.particulars||"","Bill #":e.billNo||"",Debit:money(e.debit),Credit:money(e.credit),Balance:Math.round(bal*100)/100};}),bal:Math.round(bal*100)/100});
-  });
-  return{all:all,per:per};
+  var line=function(e,bal){var o={Date:e.date||"","Cash Book #":e.cbNo||"",Person:gU(e.person).name,Account:e.account||"","Sub Account":e.subAccount||"",Name:e.vendorName||"",Particulars:e.particulars||"","Bill #":e.billNo||"",Debit:money(e.debit),Credit:money(e.credit)};if(bal!==undefined)o.Balance=Math.round(bal*100)/100;return o;};
+  var groups=[];
+  if(lv==="byP"){
+    U.forEach(function(u){var m=rows.filter(function(e){return e.person===u.id;});if(m.length)groups.push({name:u.name,rows:m,run:true});});
+  }else if(lv==="byS"){
+    SITES.filter(function(x){return x!=="W-93";}).forEach(function(site){var m=rows.filter(function(e){return e.account===site||e.subAccount===site;});if(m.length)groups.push({name:site,rows:m,run:false});});
+  }else if(rows.length)groups.push({name:"General Journal",rows:rows,run:false});
+  return groups.map(function(g){var bal=0;return{name:g.name,rows:g.rows.map(function(e){bal+=money(e.credit)-money(e.debit);return line(e,g.run?bal:undefined);}),bal:g.run?Math.round(bal*100)/100:null,debit:Math.round(g.rows.reduce(function(a,e){return a+money(e.debit);},0)*100)/100,credit:Math.round(g.rows.reduce(function(a,e){return a+money(e.credit);},0)*100)/100};});
 }
-function downloadAllLedgersExcel(){
-  var d=allLedgerData();if(!d.all.length){toast("No ledger entries to download",true);return;}
-  if(typeof XLSX==="undefined"){toast("Excel library not loaded — connect to internet and try again, or use PDF",true);return;}
+function viewFileName(ext){return "Ledger_"+new Date().toISOString().slice(0,10)+"."+ext;}
+function downloadViewLedgerExcel(rows,lv){
+  var g=viewLedgerData(rows,lv);if(!g.length){toast("No entries in this view",true);return;}
+  if(typeof XLSX==="undefined"){toast("Excel library not loaded yet — wait a few seconds and try again, or use PDF",true);return;}
   try{
-    var wb=XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d.all),"All Entries");
-    var used={"All Entries":1};
-    d.per.forEach(function(p){
-      var nm=String(p.name).replace(/[\\\/\?\*\[\]:]/g,"").slice(0,28)||"Ledger";var n=nm,i=2;while(used[n]){n=nm.slice(0,25)+" "+i++;}used[n]=1;
-      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(p.rows),n);
-    });
-    XLSX.writeFile(wb,"All_Ledgers_"+new Date().toISOString().slice(0,10)+".xlsx");toast("Downloaded");
+    var wb=XLSX.utils.book_new(),used={};
+    g.forEach(function(p){var nm=String(p.name).replace(/[\\\/\?\*\[\]:]/g,"").slice(0,28)||"Ledger";var n=nm,i=2;while(used[n]){n=nm.slice(0,25)+" "+i++;}used[n]=1;XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(p.rows),n);});
+    XLSX.writeFile(wb,viewFileName("xlsx"));toast("Downloaded");
   }catch(e){toast("Excel export failed — try PDF",true);}
 }
-function downloadAllLedgersPDF(){
-  var d=allLedgerData();if(!d.all.length){toast("No ledger entries to download",true);return;}
+function downloadViewLedgerPDF(rows,lv){
+  var g=viewLedgerData(rows,lv);if(!g.length){toast("No entries in this view",true);return;}
   var esc=function(v){return String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");};
   var fm=function(n){return n?Number(n).toLocaleString("en-PK"):"";};
   var html="";
-  d.per.forEach(function(p){
-    html+='<h2 style="font-size:14px;margin:22px 0 4px;page-break-before:auto">'+esc(p.name)+' — Balance Rs '+fm(p.bal)+'</h2><table><thead><tr><th>Date</th><th>CB #</th><th>Account</th><th>Particulars</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr></thead><tbody>'+
-    p.rows.map(function(r){return'<tr><td>'+esc(r.Date)+'</td><td>'+esc(r["Cash Book #"])+'</td><td>'+esc(r.Account+(r["Sub Account"]?" / "+r["Sub Account"]:""))+'</td><td>'+esc(r.Particulars)+'</td><td style="text-align:right">'+fm(r.Debit)+'</td><td style="text-align:right">'+fm(r.Credit)+'</td><td style="text-align:right">'+fm(r.Balance)+'</td></tr>';}).join("")+'</tbody></table>';
+  g.forEach(function(p){
+    var hasBal=p.bal!==null;
+    html+='<h2 style="font-size:14px;margin:22px 0 4px">'+esc(p.name)+(hasBal?' — Balance Rs '+fm(p.bal):' — Debit Rs '+fm(p.debit)+' / Credit Rs '+fm(p.credit))+'</h2><table><thead><tr><th>Date</th><th>CB #</th>'+(hasBal?'':'<th>Person</th>')+'<th>Account</th><th>Particulars</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th>'+(hasBal?'<th style="text-align:right">Balance</th>':'')+'</tr></thead><tbody>'+
+    p.rows.map(function(r){return'<tr><td>'+esc(r.Date)+'</td><td>'+esc(r["Cash Book #"])+'</td>'+(hasBal?'':'<td>'+esc(r.Person)+'</td>')+'<td>'+esc(r.Account+(r["Sub Account"]?" / "+r["Sub Account"]:""))+'</td><td>'+esc(r.Particulars)+'</td><td style="text-align:right">'+fm(r.Debit)+'</td><td style="text-align:right">'+fm(r.Credit)+'</td>'+(hasBal?'<td style="text-align:right">'+fm(r.Balance)+'</td>':'')+'</tr>';}).join("")+'</tbody></table>';
   });
-  printStatement("All Ledgers",html);
+  printStatement("Ledger",html);
 }
 function rLedger(){
   var cf=S.cbf;var isDir=ROLE_MAP[S.user]==="director";
@@ -3494,8 +3490,8 @@ function rLedger(){
   var d2i=Inp(cf.d2||"",function(v){set({cbf:Object.assign({},cf,{d2:v})});},"date");d2i.style.maxWidth="140px";fb.appendChild(d2i);
   if(cf.person||cf.site||cf.search||cf.d1||cf.d2)fb.appendChild(btn("Clear",function(){set({cbf:{lv:cf.lv||"journal",sort:sortDir}});},"btn-o btn-sm"));
   if(isDir)fb.appendChild(btn("+ New Entry",function(){set({view:"addCB"});},"btn-g btn-sm"));
-  fb.appendChild(btn("\u2B07 All Ledgers \u2013 Excel",downloadAllLedgersExcel,"btn-o btn-sm"));
-  fb.appendChild(btn("\u2B07 All Ledgers \u2013 PDF",downloadAllLedgersPDF,"btn-o btn-sm"));
+  fb.appendChild(btn("\u2B07 Excel",function(){downloadViewLedgerExcel(posted,lv);},"btn-o btn-sm"));
+  fb.appendChild(btn("\u2B07 PDF",function(){downloadViewLedgerPDF(posted,lv);},"btn-o btn-sm"));
   w.appendChild(fb);
   if(lv==="byP"){U.forEach(function(u){if(!canSeePerson(S.user,u.id))return;var mine=posted.filter(function(e){return e.person===u.id;});if(!mine.length)return;var bal=mine.reduce(function(s,e){return s+parseFloat(e.credit||0)-parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge "+(bal>=0?"bg":"br")},(bal>=0?"In Hand: ":"Shortfall: ")+Rs(Math.abs(bal)));w.appendChild(Card(u.name,bb,LedgerTable(mine,false,canEditRow,isDescL)));});}
   else if(lv==="byS"){SITES.filter(function(s){return s!=="W-93";}).forEach(function(site){var rows=posted.filter(function(e){return e.account===site||e.subAccount===site;});if(!rows.length)return;var tot=rows.reduce(function(s,e){return s+parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge bgold"},"Spent: "+Rs(tot));w.appendChild(Card(site,bb,LedgerTable(rows,true,canEditRow,isDescL)));});}
