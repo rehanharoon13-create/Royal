@@ -6820,7 +6820,8 @@ async function checkDevice(userId){
     if(st==="pending")return{state:"pending",reqId:mine[0].id};
     return{state:"denied",msg:st==="revoked"?"Access from this device was removed by a director.":"A director denied this device."};
   }
-  var first=rows.length===0;
+  /* Only a director's very first device registers itself. Any staff member's first device now also waits for a director's approval, so a password alone is never enough. */
+  var first=rows.length===0&&ROLE_MAP[userId]==="director";
   var row={id:uid(),user_id:userId,device_id:devId,device_label:deviceLabel(),status:first?"approved":"pending",requested_at:now2(),decided_by:first?"auto":null,decided_at:first?now2():null};
   try{
     var pr=await fetch(SB_URL+"/rest/v1/device_requests?on_conflict=id",{method:"POST",headers:Object.assign({},SBH,{"Prefer":"resolution=merge-duplicates,return=minimal"}),body:JSON.stringify([row])});
