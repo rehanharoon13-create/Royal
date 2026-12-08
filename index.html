@@ -1493,6 +1493,16 @@ function autoRepairLinks(){
       var back=cashes.filter(function(x){return match(x,c[0]);});
       if(back.length===1)pairs.push([e,c[0]]);
     });
+    /* A cash entry marked as linked when nothing else shares that link has nothing to lose by clearing the mark. */
+    try{
+      var TT=["cb","bank","ventry","petty","vouchers","cc","comPay","receipts"],cnt2={};
+      TT.forEach(function(k){(S[k]||[]).forEach(function(r){if(r.linkId)cnt2[r.linkId]=(cnt2[r.linkId]||0)+1;});});
+      S.cb.forEach(function(e){
+        if(e.linkId&&cnt2[e.linkId]===1&&e.subAccount!=="Client Receipt"){
+          var ne2=Object.assign({},e,{linkId:""});S.cb=S.cb.map(function(x){return x.id===e.id?ne2:x;});svRow("cb","r7_cb",ne2);addAudit("AUTO_CLEAR_DANGLING_LINK",(e.date||"")+" Rs "+(e.debit||e.credit));fixed++;
+        }
+      });
+    }catch(e3){}
     pairs.forEach(function(pr){
       var e=pr[0],v=pr[1];var lk=v.linkId||uid();
       var nv=Object.assign({},v,{linkId:lk}),ne=Object.assign({},e,{linkId:lk});
@@ -2040,6 +2050,8 @@ var NAV=[
   {id:"dash",l:"Dashboard",icon:"⌂",roles:["staff","danish","director"]},
   {id:"att",l:"Attendance",icon:"✓",roles:["staff","danish","director"]},
   {id:"tasks",l:"Tasks",icon:"\u2611",roles:["staff","danish","director"],badge:"taskOpen"},
+  {id:"quickSite",l:"Quick Site Entry",icon:"\u26A1",roles:["staff","danish","director"]},
+  {id:"quickTdc",l:"Quick TDC Entry",icon:"\u26A1",roles:["staff","danish","director"]},
   {id:"meetings",l:"Meetings",icon:"\uD83D\uDCDD",roles:["staff","danish","director"]},
   {sep:true,l:"Cash Book",roles:["staff","danish","director"]},
   {id:"myE",l:"My Entries",icon:"📒",roles:["staff"]},
@@ -2083,7 +2095,7 @@ var NAV=[
   {id:"security",l:"Security & Accounts",icon:"🔒",roles:["director"]}
 ];
 
-var PAGE_TITLES={dash:"Dashboard",att:"Attendance",myE:"My Entries",dailyRep:"Daily Report",digest:"Daily Digest",reviewDay:"Daily Review",dq:"Review Queue",dirApp:"Director Approval",ldg:"General Ledger",trial:"Trial Balance",pl:"Profit & Loss",cashflow:"Cash Flow",bank:"Bank",cc:"Credit Cards",vouch:"Vouchers",petty:"Petty Cash",constr:"Sites Statement",mat:"Material",contr:"Contractors",vnd:"Vendors",misc:"Misc Balances",doors:"Door Projects",doorInv:"Doors Inventory",clientLedger:"Client Ledger",tasks:"Tasks",integrity:"Integrity Check",meetings:"Meeting Minutes",hr:"HR Module",bills:"Bills & Salaries",crm:"CRM",reports:"Reports",ai:"AI Analysis",audit:"Audit Log",addCB:"New Entry",dirEdit:"Edit Entry",security:"Security & Accounts",team:"Team & Permissions"};
+var PAGE_TITLES={quickSite:"Quick Site Entry",quickTdc:"Quick TDC Entry",dash:"Dashboard",att:"Attendance",myE:"My Entries",dailyRep:"Daily Report",digest:"Daily Digest",reviewDay:"Daily Review",dq:"Review Queue",dirApp:"Director Approval",ldg:"General Ledger",trial:"Trial Balance",pl:"Profit & Loss",cashflow:"Cash Flow",bank:"Bank",cc:"Credit Cards",vouch:"Vouchers",petty:"Petty Cash",constr:"Sites Statement",mat:"Material",contr:"Contractors",vnd:"Vendors",misc:"Misc Balances",doors:"Door Projects",doorInv:"Doors Inventory",clientLedger:"Client Ledger",tasks:"Tasks",integrity:"Integrity Check",meetings:"Meeting Minutes",hr:"HR Module",bills:"Bills & Salaries",crm:"CRM",reports:"Reports",ai:"AI Analysis",audit:"Audit Log",addCB:"New Entry",dirEdit:"Edit Entry",security:"Security & Accounts",team:"Team & Permissions"};
 
 var BNAV={
   staff:[{id:"dash",icon:"⌂",l:"Home"},{id:"myE",icon:"📒",l:"Entries"},{id:"mat",icon:"⬡",l:"Material"},{id:"att",icon:"✓",l:"Attend"}],
@@ -2610,7 +2622,7 @@ function rDash(){
 }
 
 /* ── Quick Access: every page/action the user may open, in the order they choose ── */
-var QA_DEFAULT=["addCB","accountsList","myLedger","dirApp","ldg","bank","cc","ccExp","constr","mat","contr","vnd","doors","hr","bills","ai"];
+var QA_DEFAULT=["addCB","quickSite","quickTdc","accountsList","myLedger","dirApp","ldg","bank","cc","ccExp","constr","mat","contr","vnd","doors","hr","bills","ai"];
 var QA_SHORT={accountsList:"Accounts",dirApp:"Approve",ldg:"Ledger",cc:"Cards",constr:"Sites",doors:"Doors",hr:"HR",bills:"Bills",ai:"AI"};
 function navAllowed(item){var role=ROLE_MAP[S.user]||"staff";if(S.user==="usman_draft"&&item.id!=="dash"&&item.id!=="att")return false;return item.roles.includes(role)||(role==="staff"&&item.roles.includes(S.user))||(item.id==="ldg"&&canOpenLedger(S.user))||(role!=="director"&&userPerms(S.user).views.indexOf(item.id)>=0);}
 function openNewEntry(mode){var cur=S.fd.addCB;if(!cur)S.fd.addCB={mode:mode,date:today(),account:"",sub:"",area:"",qty:"",rate:"",vendor:"",billNo:"",part:"",partUr:"",debit:"",credit:"",giveTo:"",_fix:null};else cur.mode=mode;set({view:"addCB"});}
@@ -2633,6 +2645,8 @@ function qaCatalog(){
   function add(o){if(!seen[o.id]){seen[o.id]=1;out.push(o);}}
   var canCash=role==="director"||role==="danish";
   add({id:"addCB",l:"New Entry",e:"\u2795",go:function(){openNewEntry("expense");}});
+  add({id:"quickSite",l:"Quick Site",e:"\u26A1",go:function(){set({view:"quickSite"});}});
+  add({id:"quickTdc",l:"Quick TDC",e:"\u26A1",go:function(){set({view:"quickTdc"});}});
   add({id:"giveCash",l:"Give Cash",e:"\uD83D\uDCB8",go:function(){openNewEntry("give");}});
   add({id:"payVendor",l:"Pay Vendor",e:"\uD83D\uDCB5",go:function(){openNewEntry("payVendor");}});
   add({id:"payContr",l:"Pay Contractor",e:"\uD83D\uDC77",go:function(){openNewEntry("payContr");}});
@@ -3060,6 +3074,147 @@ function rMyEntries(){
 }
 
 
+/* ═══ QUICK SITE / TDC ENTRY — the four ways a site or TDC project spends money ═══ */
+function byName(a,b){return String(a.name||"").localeCompare(String(b.name||""));}
+/* Pick a vendor or contractor from the list, or add a new one right here without leaving the entry. */
+function PartyPicker(kind,value,onChange){
+  var isV=kind==="vendor";var list=(isV?S.vendors:S.contractors).slice().sort(byName);
+  var key="pp_"+kind;var st=S.fd[key]=S.fd[key]||{open:false,name:"",contact:"",job:"",site:""};
+  var w=el("div",{});
+  var opts=list.map(function(x){return{v:x.id,l:x.name+(isV&&vBal(x.id)>0?"  \u2014 owed "+num(vBal(x.id)):"")};}).concat([{v:"__new__",l:"\uFF0B Add new "+(isV?"vendor":"contractor")+"\u2026"}]);
+  w.appendChild(Sel(st.open?"__new__":value,function(v){if(v==="__new__"){st.open=true;render();}else{st.open=false;onChange(v);render();}},opts));
+  if(st.open){
+    var box=dv({marginTop:"8px",padding:"10px",border:"1px dashed var(--bd)",borderRadius:"8px",display:"flex",flexDirection:"column",gap:"8px"});
+    box.appendChild(Fld("New "+(isV?"vendor":"contractor")+" name",Inp(st.name,function(v){st.name=v;},"text","Full name")));
+    box.appendChild(Fld("Phone (optional)",Inp(st.contact,function(v){st.contact=v;},"text","")));
+    if(!isV)box.appendChild(Fld("Trade (optional)",Inp(st.job,function(v){st.job=v;},"text","e.g. Tiler, Mason")));
+    var row=dv({display:"flex",gap:"8px"});
+    row.appendChild(btn("Save "+(isV?"vendor":"contractor"),function(){
+      var nm=(st.name||"").trim();if(!nm){toast("Enter a name",true);return;}
+      var lst=isV?S.vendors:S.contractors;
+      var ex=lst.find(function(x){return String(x.name||"").trim().toLowerCase()===nm.toLowerCase();});
+      var rec=ex;
+      if(!ex){
+        if(isV){rec={id:uid(),name:nm,type:"Supplier",contact:st.contact||"",ntn:"",created:now2()};S.vendors=[...S.vendors,rec];svRow("vendors","r7_vn",rec);}
+        else{rec={id:uid(),name:nm,site:st.site||"",contact:st.contact||"",value:0,stage:"Mobilization",schedule:[],notes:st.job?("Trade: "+st.job):"",created:now2()};S.contractors=[...S.contractors,rec];svRow("contractors","r7_co",rec);}
+        addAudit(isV?"ADD_VENDOR":"ADD_CONTRACTOR",nm);
+      }
+      st.open=false;st.name="";st.contact="";st.job="";onChange(rec.id);toast(ex?"Already in the list \u2014 selected":"Added");render();
+    },"btn-g btn-sm"));
+    row.appendChild(btn("Cancel",function(){st.open=false;render();},"btn-o btn-sm"));
+    box.appendChild(row);w.appendChild(box);
+  }
+  return w;
+}
+function tdcProjects(){
+  var seen={},out=[];S.cb.forEach(function(e){if(e.account==="TDC"&&e.subAccount){var k=e.subAccount.trim();if(k&&!seen[k.toLowerCase()]){seen[k.toLowerCase()]=1;out.push(k);}}});
+  return out.sort();
+}
+function rQuick(scope){
+  var F=S.fd.quick;
+  if(!F||F.scope!==scope){F=S.fd.quick={scope:scope,way:"",site:"",project:"",vendor:"",item:"",qty:"",amount:"",date:today(),from:"cash:"+actor(),part:"",addSite:false,newSite:""};}
+  var isTdc=scope==="tdc";var isDir=ROLE_MAP[S.user]==="director";
+  var w=el("div",{});
+  var tg=el("div",{cls:"typechips"});
+  [["site","Site expense"],["tdc","TDC expense"]].forEach(function(o){tg.appendChild(el("button",{cls:"tchip"+(scope===o[0]?" on":""),type:"button",onClick:function(){if(scope!==o[0])set({view:o[0]==="tdc"?"quickTdc":"quickSite"});}},o[1]));});
+  w.appendChild(tg);
+  /* Where: a site, or a TDC project */
+  var loc=el("div",{style:{marginBottom:"12px"}});
+  if(!isTdc){
+    var sOpts=effectiveSites().map(function(s){return{v:s,l:s};});
+    if(isDir)sOpts.push({v:"__new__",l:"\uFF0B Add new site\u2026"});
+    loc.appendChild(Fld("Site",Sel(F.addSite?"__new__":F.site,function(v){if(v==="__new__"){F.addSite=true;render();}else{F.addSite=false;F.site=v;render();}},sOpts)));
+    if(F.addSite){
+      var sb=dv({marginTop:"8px",display:"flex",gap:"8px",alignItems:"flex-end"});
+      sb.appendChild(Fld("New site name",Inp(F.newSite,function(v){F.newSite=v;},"text","e.g. K-12")));
+      sb.appendChild(btn("Save site",function(){if(addCustomSite(F.newSite)){F.site=F.newSite.trim();F.newSite="";F.addSite=false;toast("Site added");render();}},"btn-g btn-sm"));
+      sb.appendChild(btn("Cancel",function(){F.addSite=false;render();},"btn-o btn-sm"));
+      loc.appendChild(sb);
+    }
+  }else{
+    var dl=el("datalist",{id:"dl_q_proj"});tdcProjects().forEach(function(p){dl.appendChild(el("option",{value:p}));});loc.appendChild(dl);
+    loc.appendChild(Fld("TDC project no.",Inp(F.project,function(v){F.project=v;},"text","e.g. T-712 \u2014 pick or type a new one","dl_q_proj")));
+  }
+  w.appendChild(loc);
+  /* The four ways */
+  var ways=[
+    {id:"credit",n:"1",t:"Material on credit",h:"Delivered now, pay later"},
+    {id:"cash",n:"2",t:"Material bought (cash)",h:"Bought and paid today"},
+    {id:"payContr",n:"3",t:"Pay a contractor",h:"Labour / contract payment"},
+    {id:"payVendor",n:"4",t:"Pay a vendor",h:"For material already delivered"}
+  ];
+  var grid=dv({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px",marginBottom:"14px"});
+  ways.forEach(function(x){
+    var on=F.way===x.id;
+    var b=el("button",{type:"button",style:{textAlign:"left",padding:"14px 12px",borderRadius:"12px",border:"2px solid "+(on?"var(--g)":"var(--bd)"),background:on?"var(--g4)":"var(--s1)",cursor:"pointer",color:"var(--ink)"},onClick:function(){F.way=x.id;render();}},
+      el("div",{style:{fontSize:"11px",fontWeight:"700",color:"var(--ink3)"}},"WAY "+x.n),el("div",{style:{fontSize:"15px",fontWeight:"700",margin:"2px 0"}},x.t),el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},x.h));
+    grid.appendChild(b);
+  });
+  w.appendChild(grid);
+  var locName=isTdc?(F.project||"").trim():(F.site||"");
+  if(!F.way){w.appendChild(el("div",{cls:"al-b"},"Choose one of the four ways above."));return w;}
+  if(!locName){w.appendChild(el("div",{cls:"al-w"},isTdc?"Enter the TDC project number first.":"Choose the site first."));return w;}
+  if(F.way==="payContr"||F.way==="payVendor"){
+    var PO=S.fd["payout_"+F.way]=S.fd["payout_"+F.way]||{who:"",amount:"",date:today(),from:"cash:"+actor(),account:"",sub:"",part:"",stage:""};
+    var auto=isTdc?"TDC":F.site;
+    if(!PO.account||PO.account===PO._auto)PO.account=auto;PO._auto=auto;
+    PO.project=isTdc?(F.project||"").trim():"";
+    w.appendChild(rPayOut(F.way,{},false));
+    return w;
+  }
+  w.appendChild(rQuickMaterial(F,scope,locName));
+  return w;
+}
+function rQuickMaterial(F,scope,locName){
+  var isCash=F.way==="cash";var isTdc=scope==="tdc";var isUr=false;
+  var w=el("div",{});
+  w.appendChild(el("div",{cls:"al-b"},isCash?"Material bought and paid for today. It reduces the cash or bank you pay from, adds to the site cost, and shows on the vendor's statement as bought and paid.":"Material delivered on credit. It is recorded on the day received and added to what you owe the vendor. You pay the vendor later with Way 4."));
+  var g=el("div",{cls:"fg"});
+  g.appendChild(Fld("Vendor",PartyPicker("vendor",F.vendor,function(v){F.vendor=v;})));
+  g.appendChild(Fld("Material / item",Inp(F.item,function(v){F.item=v;},"text","e.g. Cement 50 bags")));
+  g.appendChild(Fld("Qty (optional)",Inp(F.qty,function(v){F.qty=v;},"number","")));
+  g.appendChild(Fld("Amount (Rs)",Inp(F.amount,function(v){F.amount=v;},"number","0")));
+  g.appendChild(Fld("Date",Inp(F.date,function(v){F.date=v;},"date")));
+  if(isCash){
+    var src=U.filter(function(u){return isMgrNow()||u.id===actor();}).map(function(u){return{v:"cash:"+u.id,l:"Cash \u2014 "+u.name+" ("+num(pBal(u.id))+")"};}).concat(BANKS.map(function(b){return{v:"bank:"+b.id,l:"Bank \u2014 "+b.name+" ("+num(bBal(b.id))+")"};}));
+    g.appendChild(Fld("Paid from",Sel(F.from,function(v){F.from=v;},src)));
+  }
+  w.appendChild(g);
+  w.appendChild(Fld("Notes (optional)",TA(F.part,function(v){F.part=v;},2,"")));
+  var PF="quick_photo_"+F.way;
+  w.appendChild(PhotoZone(PF,"Bill photo (optional)"));
+  w.appendChild(btn(isCash?"Save cash purchase":"Save credit delivery",async function(){
+    var vend=S.vendors.find(function(v){return v.id===F.vendor;});var amt=parseFloat(F.amount);
+    if(!vend){toast("Choose or add the vendor",true);return;}
+    if(!(F.item||"").trim()){toast("Enter the material",true);return;}
+    if(!amt||amt<=0){toast("Enter the amount",true);return;}
+    var ph=S.photo[PF]||{};var url="";
+    if(ph.b64){toast("Saving photo...",false,2500);url=await sbUploadPhoto(ph.b64,ph.mime,"quick_bill");if(!url)toast("Photo could not be saved \u2014 recording without it",true,3500);}
+    var dt=F.date||today();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";var admin=isDirP;
+    var qty=parseFloat(F.qty||"")||1;var item=(F.item||"").trim();
+    var bill={id:uid(),vid:vend.id,type:"bill",amount:amt,date:dt,description:"Material: "+item+(F.qty?" ("+F.qty+")":"")+" for "+locName,by:S.user,created:now2()};
+    var lk=null,cbRow=null,bankRow=null,payEntry=null;
+    if(isCash){
+      lk=uid();var isBank=(F.from||"").indexOf("bank:")===0;var srcId=(F.from||"").slice(5);var person=isBank?actor():(srcId||actor());var no=nCBNo();
+      var acct=isTdc?"TDC":F.site;var sub=isTdc?(F.project||"").trim():"Material";
+      cbRow={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:vend.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:F.qty||"",billNo:no,particulars:"Material: "+item+" \u2014 "+vend.name+(F.part?" \u2014 "+F.part:"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:vend.name,debit:amt,credit:0,status:(isDirP||postsDirect())?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+      payEntry={id:uid(),vid:vend.id,type:"pay",amount:amt,date:dt,description:"Paid at purchase \u2014 "+item,by:S.user,linkId:lk,created:now2()};
+      if(isBank)bankRow={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:"Material \u2014 "+vend.name+" \u2014 "+item,chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};
+    }
+    var rc={id:uid(),site:locName,category:isTdc?"Doors":"Construction",item:item,unit:"",qty:qty,rate:qty?amt/qty:amt,total:amt,vendorId:vend.id,vendorName:vend.name,payType:isCash?"cash":"credit",date:dt,notes:F.part||"",notesUr:"",bill_photo:url||"",material_photo:"",material_video:"",status:admin?"approved":"pending",submittedBy:S.user,approvedBy:admin?S.user:"",approvedAt:admin?now2():"",ventryId:bill.id,created:now2()};
+    /* every part of the entry is created together */
+    S.ventry=[...S.ventry,bill];svRow("ventry","r7_ve",bill);
+    if(payEntry){S.ventry=[...S.ventry,payEntry];svRow("ventry","r7_ve",payEntry);}
+    if(cbRow){S.cb=[...S.cb,cbRow];svRow("cb","r7_cb",cbRow);}
+    if(bankRow){S.bank=[...S.bank,bankRow];svRow("bank","r7_bk",bankRow);}
+    S.matrcv=[...S.matrcv,rc];svRow("matrcv","r7_mr",rc);
+    addAudit(isCash?"QUICK_CASH_MATERIAL":"QUICK_CREDIT_MATERIAL",vend.name+" Rs "+amt+" "+locName);
+    F.vendor="";F.item="";F.qty="";F.amount="";F.part="";delete S.photo[PF];
+    toast((isCash?"Cash purchase":"Credit delivery")+" saved"+((isCash&&!isDirP&&!postsDirect())?" \u2014 awaiting approval":""));render();
+  },"btn-g btn-full"));
+  return w;
+}
+
 function rPayOut(kind,fd,isUr){
   var isV=kind==="payVendor";var w=el("div",{});
   var F=S.fd["payout_"+kind]=S.fd["payout_"+kind]||{who:"",amount:"",date:today(),from:"cash:"+actor(),account:"",sub:"",part:"",stage:""};
@@ -3068,7 +3223,7 @@ function rPayOut(kind,fd,isUr){
   var obj=list.find(function(x){return x.id===F.who;});
   w.appendChild(el("div",{cls:"al-b"},isV?"Pays a vendor. Their balance on the vendor ledger goes down, and the cash or bank you pay from goes down. All of it is linked as one entry.":"Pays a contractor. It shows on the contractor's statement against the stage you choose, on the site ledger, and reduces the cash or bank you pay from. All of it is linked as one entry."));
   var g=el("div",{cls:"fg"});
-  g.appendChild(Fld(isV?"Vendor":"Contractor",Sel(F.who,function(v){F.who=v;var o=list.find(function(x){return x.id===v;});if(o&&!isV){F.account=o.site||F.account;}F.stage="";render();},list.map(function(x){return{v:x.id,l:x.name+(isV?(vBal(x.id)>0?"  \u2014 owed "+num(vBal(x.id)):""):"")};}))));
+  g.appendChild(Fld(isV?"Vendor":"Contractor",PartyPicker(isV?"vendor":"contractor",F.who,function(v){F.who=v;var o=(isV?S.vendors:S.contractors).find(function(x){return x.id===v;});if(o&&!isV&&false){}if(o&&!isV&&!F.project){F.account=o.site||F.account;}F.stage="";})));
   g.appendChild(Fld("Amount (Rs)",Inp(F.amount,function(v){F.amount=v;},"number","0")));
   g.appendChild(Fld("Date",Inp(F.date,function(v){F.date=v;},"date")));
   var srcOpts=U.filter(function(u){return isMgrNow()||u.id===actor();}).map(function(u){return{v:"cash:"+u.id,l:"Cash \u2014 "+u.name+" ("+num(pBal(u.id))+")"};}).concat(BANKS.map(function(b){return{v:"bank:"+b.id,l:"Bank \u2014 "+b.name+" ("+num(bBal(b.id))+")"};}));
@@ -3098,8 +3253,8 @@ function rPayOut(kind,fd,isUr){
     if(ph.b64){toast("Saving photo...",false,2500);url=await sbUploadPhoto(ph.b64,ph.mime,"payout");if(!url)toast("Photo could not be saved \u2014 recording without it",true,3500);}
     var lk=uid();var dt=F.date||today();var no=nCBNo();var isDirP=ROLE_MAP[S.user]==="director"||S.user==="danish";
     var acct=(F.account||"").trim()||(isV?obj.name:(obj.site||obj.name));
-    var sub=isV?"Vendor Payment":((F.job||"").trim()||F.stage||"Contractor Payment");
-    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(!isV&&F.stage?" [Stage: "+F.stage+"]":"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:(isDirP||postsDirect())?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:lk,created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
+    var sub=(F.project&&acct==="TDC")?F.project:(isV?"Vendor Payment":((F.job||"").trim()||F.stage||"Contractor Payment"));
+    var row={id:uid(),company:entryCompany({account:acct,sub:sub,vendor:obj.name}),person:person,date:dt,account:acct,subAccount:sub,area:"",qty:"",billNo:no,particulars:(F.part?F.part+" \u2014 ":"")+(isV?"Payment to vendor ":"Payment to contractor ")+obj.name+(!isV&&F.stage?" [Stage: "+F.stage+"]":"")+(isBank?" via "+((BANKS.find(function(b){return b.id===srcId;})||{}).name||"bank"):""),particularsUr:"",vendorName:obj.name,debit:amt,credit:0,status:(isDirP||postsDirect())?"posted":"awaiting_approval",bill_photo:url||"",filed:true,rejection:"",cbNo:no,siteNo:"",linkId:(isV||isBank)?lk:"",created:now2(),approvedBy:isDirP?S.user:"",editedBy:"",editedAt:""};
     S.cb=[...S.cb,row];svRow("cb","r7_cb",row);
     if(isV){var ve={id:uid(),vid:obj.id,type:"pay",amount:amt,date:dt,description:"Payment \u2014 "+(F.part||"paid"),by:S.user,linkId:lk,created:now2()};S.ventry=[...S.ventry,ve];svRow("ventry","r7_ve",ve);}
     if(isBank){var br={id:uid(),bid:srcId,typ:"out",amount:amt,particulars:(isV?"Vendor payment \u2014 ":"Contractor payment \u2014 ")+obj.name+(F.part?" \u2014 "+F.part:""),chqNo:"",date:dt,linkId:lk,bill_photo:url||"",created:now2()};S.bank=[...S.bank,br];svRow("bank","r7_bk",br);}
@@ -7009,6 +7164,7 @@ function rPage(view){
   var vm={
     dash:rDash,att:rAttendance,
     myE:rMyEntries,dailyRep:rDailyReport,digest:rDigest,reviewDay:rReviewDay,
+    quickSite:function(){return rQuick("site");},quickTdc:function(){return rQuick("tdc");},
     addCB:rAddCB,dq:rDanishQueue,dirApp:rDirApp,dirEdit:rDirEdit,
     ldg:rLedger,trial:rTrial,pl:rPL,cashflow:rCashFlow,
     bank:rBank,cc:rCC,vouch:rVouchers,petty:rPetty,
