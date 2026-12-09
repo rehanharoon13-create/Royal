@@ -357,10 +357,26 @@ async function ensureToken(force){
   try{return await _refreshing;}finally{_refreshing=null;}
 }
 
-function sbGet(tbl){
-  return fetch(SB_URL+"/rest/v1/"+tbl+"?select=*&limit=10000",{headers:SBH})
-    .then(function(r){if(!r.ok)return[];return r.json();})
-    .catch(function(){return[];});
+/* Reads a whole table. Supabase returns at most 1000 rows per request no matter what limit is asked for,
+   so this reads page after page until the table is finished. Returns null if any page fails, so a partial or
+   failed read is never mistaken for "the table is empty". */
+async function sbGet(tbl){
+  var PAGE=1000,all=[],from=0,ordered=true;
+  try{
+    for(var guard=0;guard<200;guard++){
+      var url=SB_URL+"/rest/v1/"+tbl+"?select=*"+(ordered?"&order=id.asc":"");
+      var h=Object.assign({},SBH,{"Range-Unit":"items","Range":from+"-"+(from+PAGE-1)});
+      var r=await fetch(url,{headers:h});
+      if(!r.ok&&ordered&&r.status===400&&from===0){ordered=false;continue;}
+      if(!r.ok)return null;
+      var rows=await r.json();
+      if(!Array.isArray(rows))return null;
+      all=all.concat(rows);
+      if(rows.length<PAGE)return all;
+      from+=PAGE;
+    }
+    return all;
+  }catch(e){return null;}
 }
 /* Uploads a photo (bill, CC slip, material receipt, etc.) to a real, permanent
    Supabase Storage bucket and returns its public URL. This is the fix for photos
@@ -624,6 +640,19 @@ var MAX_LOGIN_ATTEMPTS=10;
 var CSITES=["B-552","G-396","G-139","J-1","W-93"];
 var SITES=["B-552","G-396","G-139","J-1","Doors","W-93","Office"];
 var BANKS=[{id:"hs",name:"HS Meezan",modes:"Cheque+Online"},{id:"am",name:"Ahmad Meezan",modes:"Online"},{id:"ra",name:"Rehan Alfalah",modes:"Cheque+Online"}];
+/* Banks a director adds later are kept in the cloud (custom_accounts) and remembered on each device. */
+function registerBank(b){if(!BANKS.some(function(x){return x.id===b.id;}))BANKS.push(b);}
+try{JSON.parse(localStorage.getItem("r7_cbanks")||"[]").forEach(registerBank);}catch(e){}
+function addCustomBank(name,modes){
+  var nm=(name||"").trim();if(!nm)return false;
+  if(BANKS.some(function(b){return b.name.toLowerCase()===nm.toLowerCase();})){toast("That bank already exists",true);return false;}
+  var id="cb_"+nm.toLowerCase().replace(/[^a-z0-9]+/g,"_").slice(0,20)+"_"+Math.random().toString(36).slice(2,5);
+  var b={id:id,name:nm,modes:modes||"Cheque+Online"};registerBank(b);
+  try{var cur=JSON.parse(localStorage.getItem("r7_cbanks")||"[]");cur.push(b);localStorage.setItem("r7_cbanks",JSON.stringify(cur));}catch(e){}
+  sbUp("custom_accounts",[{id:"__bank__"+id,name:"__bank__"+id+"|"+nm+"|"+b.modes,added_by:S.user,created_at:now2()}]);
+  try{if(!effectiveAccounts().some(function(a){return a.toLowerCase()===nm.toLowerCase();}))addCustomAccount(nm);}catch(e){}
+  addAudit("ADD_BANK",nm);return true;
+}
 var CARDS=[{id:"bop",name:"BOP Credit Card",due:22},{id:"js",name:"JS Bank",due:8}];
 /* NOTE: per-employee "X Cash" text accounts were removed from here — Give Cash mode
    (see rAddCB) is the only correct way to move cash to a team member, since typing a name
@@ -734,7 +763,10 @@ var svCB=function(){sv("r7_cb",S.cb);};
 /* Incremental save — pushes ONLY the one changed row instead of re-uploading the entire array.
    Use this for every single add/edit from here on; sv() stays only for bulk imports/migrations.
    localKey e.g. "r7_cb", row is the single object that changed (already updated in S[stateKey] by the caller). */
+var APP_VERSION="2026-12-09";
+var _recentUp={};
 function svRow(stateKey,localKey,row){
+  try{if(row&&row.id)_recentUp[row.id]=Date.now();}catch(e){}
   LS(localKey,S[stateKey]);
   var m=SB_TBLS[localKey];
   if(m)sbUp(m.t,[m.up(row)]);
@@ -910,19 +942,29 @@ async function getAllLockouts(){
    that exists locally but isn't in the cloud data yet is kept, not deleted, and Supabase's
    version wins only for rows that exist on both sides (since a successful sync means the
    cloud copy is the confirmed, current one). */
-function mergeById(localArr,cloudArr){
-  var cloudMap={};
-  cloudArr.forEach(function(r){cloudMap[r.id]=r;});
-  var localMap={};
-  localArr.forEach(function(r){localMap[r.id]=r;});
-  var merged=[];
-  var seen={};
+function mergeById(localArr,cloudArr,tbl){
+  var merged=[],seen={};
   cloudArr.forEach(function(r){merged.push(r);seen[r.id]=true;});
-  localArr.forEach(function(r){if(!seen[r.id])merged.push(r);});
+  /* With a table name, a row that is on this device but NOT in the cloud is kept only while it is still waiting to upload
+     (or was saved a moment ago). Anything else was deleted on another device, so it is dropped here too -
+     otherwise every device slowly shows its own different set of entries. */
+  var pendIds={};
+  if(tbl){try{getPendingSync().forEach(function(x){if(x.tbl===tbl){var i=x.del||(x.payload&&x.payload.id);if(i)pendIds[i]=1;}});}catch(e){}}
+  var suspicious=!!tbl&&cloudArr.length===0&&localArr.length>5;
+  var dropped=[];
+  localArr.forEach(function(r){
+    if(seen[r.id])return;
+    if(!tbl||suspicious||pendIds[r.id]||(_recentUp[r.id]&&Date.now()-_recentUp[r.id]<180000))merged.push(r);
+    else dropped.push(r);
+  });
+  /* Dropped rows are never thrown away silently: a copy stays in this browser's storage. */
+  if(dropped.length){try{var k="r7_orph_"+tbl;var old=JSON.parse(localStorage.getItem(k)||"[]");localStorage.setItem(k,JSON.stringify(old.concat(dropped).slice(-300)));}catch(e){}}
   return merged;
 }
 
+var _loadFails=0;
 async function loadFromSupabase(silent){
+  _loadFails=0;
   if(!silent)loader(true,"Syncing from cloud...");
   try{
     var loads=[
@@ -951,7 +993,7 @@ async function loadFromSupabase(silent){
        correctly. Running them in parallel is the actual fix for slow login/sync —
        the browser can have many requests in flight to the same server at once. */
     await Promise.all(loads.map(async function(l){
-      try{var rows=await sbGet(l.t);if(rows){var cloudRows=rows.map(l.f);S[l.p]=mergeById(S[l.p]||[],cloudRows);LS(l.k,S[l.p]);}}catch(e2){console.warn("load",l.t,e2);}
+      try{var rows=await sbGet(l.t);if(rows){var cloudRows=rows.map(l.f);S[l.p]=mergeById(S[l.p]||[],cloudRows,l.t);LS(l.k,S[l.p]);}else{_loadFails++;}}catch(e2){_loadFails++;console.warn("load",l.t,e2);}
     }));
     /* bills, door_inv, sites, custom_accounts, custom_subs, custom_sites — none of
        these six depend on each other's data, so they run in parallel too rather
@@ -984,11 +1026,13 @@ async function loadFromSupabase(silent){
     if(billsChanged){LS("r7_bl",S.bills);svBills();}
     if(di){var cloudDoorInv=di.map(function(r){return{id:r.id,n:r.name,unit:r.unit||"",qty:parseFloat(r.qty||0),reorder:parseFloat(r.reorder||0),updated:r.updated_at||""};});S.doorInvStock=mergeById(S.doorInvStock||[],cloudDoorInv);}
     if(si){var cloudSites=si.map(function(r){return{id:r.id,name:r.name||r.id,budget:parseFloat(r.budget||0),client:r.client||"",notes:r.notes||""};});S.sites=mergeById(S.sites||[],cloudSites);}
-    if(ca){var __ren={};var cloudNames=[];ca.forEach(function(r){var n=r.name||"";if(n.indexOf("__ren__")===0){var pp=n.slice(7).split("=>");if(pp.length===2)__ren[pp[0]]=pp[1];}else if(n)cloudNames.push(n);});S.accRenames=Object.assign({},S.accRenames||{},__ren);LS("r7_accren",S.accRenames);S.customAccounts=Array.from(new Set((S.customAccounts||[]).concat(cloudNames)));LS("r7_cacc",S.customAccounts);}
+    if(ca){var __ren={};var cloudNames=[];ca.forEach(function(r){var n=r.name||"";if(n.indexOf("__ren__")===0){var pp=n.slice(7).split("=>");if(pp.length===2)__ren[pp[0]]=pp[1];}else if(n.indexOf("__bank__")===0){var bp=n.slice(8).split("|");if(bp.length>=2){var nb={id:bp[0],name:bp[1],modes:bp[2]||"Cheque+Online"};registerBank(nb);try{var cb0=JSON.parse(localStorage.getItem("r7_cbanks")||"[]");if(!cb0.some(function(x){return x.id===nb.id;})){cb0.push(nb);localStorage.setItem("r7_cbanks",JSON.stringify(cb0));}}catch(e5){}}}else if(n)cloudNames.push(n);});S.accRenames=Object.assign({},S.accRenames||{},__ren);LS("r7_accren",S.accRenames);S.customAccounts=Array.from(new Set((S.customAccounts||[]).concat(cloudNames)));LS("r7_cacc",S.customAccounts);}
     if(cs){var cloudSubNames=cs.map(function(r){return r.name;}).filter(Boolean);S.customSubs=Array.from(new Set((S.customSubs||[]).concat(cloudSubNames)));LS("r7_csub",S.customSubs);}
     if(csi){var cloudSiteNames=csi.map(function(r){return r.name;}).filter(Boolean);S.customSites=Array.from(new Set((S.customSites||[]).concat(cloudSiteNames)));LS("r7_csite",S.customSites);}
     applyAppUsers();
-    if(!silent)toast("Synced",false,1500);
+    try{if(_loadFails===0)localStorage.setItem("r7_lastsync",String(Date.now()));}catch(e){}
+    if(_loadFails>0&&!silent)toast(_loadFails+" table(s) could not be loaded \u2014 showing saved copy. Check your connection and tap Sync Now.",true,4500);
+    if(!silent&&_loadFails===0)toast("Synced",false,1500);
   }catch(e){console.error("sync error",e);if(!silent)toast("Local data only",true,2000);}
   if(!silent)loader(false);
 }
@@ -2157,6 +2201,8 @@ function renderShell(){
   var pwBtn=el("button",{cls:"ni",onClick:function(){changeMyPassword();}});pwBtn.appendChild(el("span",{cls:"nicon"},"\uD83D\uDD11"));pwBtn.appendChild(el("span",{cls:"nl"},"Change Password"));
   var exitBtn=el("button",{cls:"ni",style:{color:"var(--neg)"},onClick:function(){addAudit("LOGOUT",gU(S.user).name);S.user=null;S.actAs="";setSession(null);document.getElementById("app").style.display="none";document.getElementById("bnav").style.display="none";document.getElementById("lr").style.display="";rLogin();}});
   exitBtn.appendChild(el("span",{cls:"nicon"},"\u2192"));exitBtn.appendChild(el("span",{cls:"nl"},"Sign Out"));bot.appendChild(pwBtn);bot.appendChild(exitBtn);
+  var ls0="";try{var t0=parseInt(localStorage.getItem("r7_lastsync")||"0");if(t0){var d0=new Date(t0);ls0=" \u00B7 synced "+("0"+d0.getHours()).slice(-2)+":"+("0"+d0.getMinutes()).slice(-2);}}catch(e){}
+  bot.appendChild(el("div",{style:{fontSize:"10px",color:"var(--ink4)",padding:"6px 12px"}},"App "+APP_VERSION+ls0));
   sb.appendChild(bot);
   renderTopbar();renderBnav();
 }
@@ -3077,6 +3123,34 @@ function rMyEntries(){
 /* ═══ QUICK SITE / TDC ENTRY — the four ways a site or TDC project spends money ═══ */
 function byName(a,b){return String(a.name||"").localeCompare(String(b.name||""));}
 /* Pick a vendor or contractor from the list, or add a new one right here without leaving the entry. */
+function addPartyRecord(kind,name){
+  var nm=(name||"").trim();if(!nm)return null;var isV=kind==="vendor";var lst=isV?S.vendors:S.contractors;
+  var ex=lst.find(function(x){return String(x.name||"").trim().toLowerCase()===nm.toLowerCase();});if(ex)return ex;
+  var rec;
+  if(isV){rec={id:uid(),name:nm,type:"Supplier",contact:"",ntn:"",created:now2()};S.vendors=[...S.vendors,rec];svRow("vendors","r7_vn",rec);}
+  else{rec={id:uid(),name:nm,site:"",contact:"",value:0,stage:"Mobilization",schedule:[],notes:"",created:now2()};S.contractors=[...S.contractors,rec];svRow("contractors","r7_co",rec);}
+  addAudit(isV?"ADD_VENDOR":"ADD_CONTRACTOR",nm);return rec;
+}
+/* In New Entry: when a typed account, sub-account or name is not in the lists yet, offer to add it right there. */
+function addNewChips(fd){
+  var isDirX=ROLE_MAP[S.user]==="director";var low=function(x){return String(x||"").trim().toLowerCase();};
+  var row=dv({display:"flex",gap:"6px",flexWrap:"wrap",margin:"-4px 0 10px"});var any=false;
+  var acct=(fd.account||"").trim(),sub=(fd.sub||"").trim(),nm=(fd.vendor||"").trim();
+  if(acct&&!effectiveAccounts().some(function(a){return low(a)===low(acct);})){
+    any=true;
+    if(isDirX){
+      row.appendChild(btn("\uFF0B Add \""+acct+"\" as new account",function(){if(addCustomAccount(acct)){toast("Account added");render();}},"btn-o btn-sm"));
+      row.appendChild(btn("\uFF0B Add \""+acct+"\" as new site",function(){if(addCustomSite(acct)){toast("Site added");render();}},"btn-o btn-sm"));
+    }else row.appendChild(el("span",{style:{fontSize:"11px",color:"var(--ink3)"}},"\""+acct+"\" is not an account yet \u2014 ask a director to add it."));
+  }
+  if(sub&&isDirX&&!effectiveSubs().some(function(a){return low(a)===low(sub);})){any=true;row.appendChild(btn("\uFF0B Add \""+sub+"\" as new sub-account",function(){if(addCustomSub(sub)){toast("Sub-account added");render();}},"btn-o btn-sm"));}
+  if(nm&&!S.vendors.some(function(x){return low(x.name)===low(nm);})&&!S.contractors.some(function(x){return low(x.name)===low(nm);})&&!U.some(function(u){return low(u.name)===low(nm);})){
+    any=true;
+    row.appendChild(btn("\uFF0B Add \""+nm+"\" as vendor",function(){addPartyRecord("vendor",nm);toast("Vendor added");render();},"btn-o btn-sm"));
+    row.appendChild(btn("\uFF0B Add \""+nm+"\" as contractor",function(){addPartyRecord("contractor",nm);toast("Contractor added");render();},"btn-o btn-sm"));
+  }
+  return any?row:null;
+}
 function PartyPicker(kind,value,onChange){
   var isV=kind==="vendor";var list=(isV?S.vendors:S.contractors).slice().sort(byName);
   var key="pp_"+kind;var st=S.fd[key]=S.fd[key]||{open:false,name:"",contact:"",job:"",site:""};
@@ -3443,6 +3517,7 @@ function rAddCB(){
   fg.appendChild(Fld(isUr?"ذیلی اکاؤنٹ":"Sub Account",InpLive(fd.sub,function(v){fd.sub=v;},function(){render();},"text",fd.account==="TDC"?(isUr?"پراجیکٹ نمبر، مثلاً P-274":"Project name/number, e.g. P-274"):(isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list"),"dl_cb_sub")));
   fg.appendChild(Fld(isUr?"وینڈر/کنٹریکٹر":"Name (vendor / contractor / person)",Inp(fd.vendor,function(v){fd.vendor=v;},"text",fd.account==="TDC"?(isUr?"مثلاً: ترکھان — اشرف":"e.g. Carpenter — Ashraf"):(isUr?"لکھیں یا فہرست سے چنیں":"Type or pick from list"),"dl_cb_vnd")));
   w.appendChild(fg);
+  var _anc=addNewChips(fd);if(_anc)w.appendChild(_anc);
   var moreOpen=S.tab.cbMore||!!(fd.area||fd.qty||fd.rate);
   w.appendChild(btn(moreOpen?"\u25B2 Fewer details":"\u25BC More details (area, qty, rate, company)",function(){set({tab:Object.assign({},S.tab,{cbMore:!S.tab.cbMore})});},"btn-o btn-sm"));
   if(moreOpen){
@@ -3556,6 +3631,56 @@ function rDanishQueue(){
   return el("div",{});
 }
 
+/* Entries waiting for a director, laid out like the ledger statement, with one-tap Approve on every row. */
+function approveEntry(r){
+  var ch=[];S.cb=S.cb.map(function(e){if(e.id===r.id||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var n=Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()});ch.push(n);return n;}return e;});
+  ch.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_APPROVE","CB#"+r.cbNo);
+}
+function returnEntry(r,reason){
+  var ch=[];S.cb=S.cb.map(function(e){if(e.id===r.id||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var n=Object.assign({},e,{status:"rejected",rejection:"[Director] "+reason});ch.push(n);return n;}return e;});
+  ch.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_REJECT","CB#"+r.cbNo);
+}
+function ApprovalTable(rows){
+  var nameIx=buildNameIdx();var compact=ledCompact()||isMobLayout();
+  var cols=compact?["Date","Account / Details","Debit","Credit",""]:["Date","Person","CB#","Account","Sub","Name","Particulars","Debit","Credit","Bill",""];
+  var thead=el("thead",{},el("tr",{}));
+  cols.forEach(function(c){var th=el("th",{},["Debit","Credit"].indexOf(c)>=0?c+" (Rs)":c);if(c==="Debit"||c==="Credit")th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
+  var tbody=el("tbody",{});
+  rows.forEach(function(r){
+    var isCr=parseFloat(r.credit||0)>0&&!parseFloat(r.debit||0);
+    var tr=el("tr",{cls:isCr?"crow":"drow"});
+    function td(v,st){var c=el("td",{});if(st)Object.assign(c.style,st);if(v&&typeof v==="object"&&v.nodeType)c.appendChild(v);else c.textContent=String(v==null?"":v);return c;}
+    var act=el("td",{style:{whiteSpace:"nowrap"}});
+    act.appendChild(el("button",{style:{background:"var(--pos)",border:"none",color:"#fff",borderRadius:"6px",padding:"7px 12px",cursor:"pointer",fontSize:"13px",fontWeight:"700",marginRight:"4px"},onClick:function(){approveEntry(r);toast("Approved");render();}},"✓ Approve"));
+    act.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"6px",padding:"7px 9px",cursor:"pointer",fontSize:"12px",marginRight:"4px"},onClick:function(){S.fd["dir_edit"]={_id:r.id,date:r.date||"",account:r.account||"",sub:r.subAccount||"",area:r.area||"",qty:r.qty||"",billNo:r.billNo||"",vendorName:r.vendorName||"",part:r.particulars||"",partUr:r.particularsUr||"",debit:r.debit||"",credit:r.credit||"",_postOnSave:true};set({view:"dirEdit"});}},"✏"));
+    act.appendChild(el("button",{style:{background:"var(--neg2)",border:"1px solid rgba(184,92,74,.25)",color:"var(--neg)",borderRadius:"6px",padding:"7px 9px",cursor:"pointer",fontSize:"12px"},onClick:function(){var why=window.prompt("Reason for returning this entry:");if(!why||!why.trim())return;returnEntry(r,why.trim());toast("Returned");render();}},"↩"));
+    var photo=el("td",{});if(r.bill_photo&&!isPendingPhoto(r.bill_photo))photo.appendChild(el("a",{href:r.bill_photo,target:"_blank",style:{fontSize:"11px",color:"var(--g)",fontWeight:"600"}},"View"));else photo.textContent="—";
+    if(compact){
+      tr.appendChild(td(r.date||"",{fontSize:"11px",color:"var(--ink3)",whiteSpace:"nowrap"}));
+      var det=el("td",{style:{minWidth:"110px"}});
+      det.appendChild(el("div",{style:{fontWeight:"600",fontSize:"13px"}},r.account||"—"));
+      var l2=[r.subAccount,entryName(r,nameIx),gU(r.person).name].filter(Boolean).join(" • ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
+      if(r.particulars)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)"}},r.particulars));
+      if(r.bill_photo&&!isPendingPhoto(r.bill_photo))det.appendChild(el("a",{href:r.bill_photo,target:"_blank",style:{fontSize:"11px",color:"var(--g)",fontWeight:"600"}},"View bill"));
+      tr.appendChild(det);
+      tr.appendChild(td(r.debit?num(r.debit):"",{textAlign:"right",color:"var(--neg)",fontWeight:"600",fontSize:"13px"}));
+      tr.appendChild(td(r.credit?num(r.credit):"",{textAlign:"right",color:"var(--pos)",fontWeight:"600",fontSize:"13px"}));
+    }else{
+      tr.appendChild(td(r.date||"",{color:"var(--ink3)",whiteSpace:"nowrap",fontSize:"12px"}));
+      tr.appendChild(td(gU(r.person).name,{fontSize:"12px"}));
+      var cbCell=el("td",{});if(r.cbNo)cbCell.appendChild(el("span",{style:{fontSize:"10px",fontWeight:"700",color:"var(--g)",background:"var(--g4)",borderRadius:"3px",padding:"2px 7px"}},r.cbNo));tr.appendChild(cbCell);
+      tr.appendChild(td(r.account||"",{fontWeight:"500"}));
+      tr.appendChild(td(r.subAccount||"",{color:"var(--ink3)"}));
+      tr.appendChild(td(entryName(r,nameIx),{color:"var(--ink3)",fontSize:"12px"}));
+      tr.appendChild(td(r.particulars||"",{fontSize:"12px",maxWidth:"220px",wordBreak:"break-word"}));
+      tr.appendChild(td(r.debit?num(r.debit):"",{textAlign:"right",color:"var(--neg)",fontWeight:"600",fontSize:"15px",whiteSpace:"nowrap"}));
+      tr.appendChild(td(r.credit?num(r.credit):"",{textAlign:"right",color:"var(--pos)",fontWeight:"600",fontSize:"15px",whiteSpace:"nowrap"}));
+      tr.appendChild(photo);
+    }
+    tr.appendChild(act);tbody.appendChild(tr);
+  });
+  var wrap=el("div",{cls:"tbl-wrap"});var tb=el("table",{},thead,tbody);if(compact)tb.style.width="100%";wrap.appendChild(tb);return wrap;
+}
 function rDirApp(){
   var queue=S.cb.filter(function(e){return e.status==="awaiting_approval"||e.status==="escalated";}).sort(function(a,b){return a.created>b.created?1:-1;});
   var escs=S.esc||[];
@@ -3570,12 +3695,7 @@ function rDirApp(){
     sb3.appendChild(el("div",{cls:"kgrid",style:{gridTemplateColumns:"1fr 1fr",marginBottom:"10px"}},KPIsm("Total Debit",totDr,"var(--neg)"),KPIsm("Total Credit",totCr,"var(--pos)")));
     sb3.appendChild(btn("Approve All & Post",function(){var changedRows=[];S.cb=S.cb.map(function(e){if(e.status==="awaiting_approval"){var ne=Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()});changedRows.push(ne);return ne;}return e;});changedRows.forEach(function(r){svRow("cb","r7_cb",r);});addAudit("APPROVE_ALL",awaiting.length);toast("All posted");render();},"btn-g btn-full"));
     w.appendChild(sb3);
-    awaiting.forEach(function(r){var u2=gU(r.person);var isCr=parseFloat(r.credit||0)>0&&!parseFloat(r.debit||0);var note3="";var vc2=el("div",{cls:"vc"});vc2.appendChild(dv({display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px",paddingBottom:"9px",borderBottom:"1px solid var(--bd)",gap:"8px",flexWrap:"wrap"},dv({display:"flex",gap:"9px",alignItems:"center"},Avatar(r.person,30),el("div",{},el("div",{style:{fontWeight:"700",fontSize:"13px"}},(r.account||"")+(r.subAccount?" / "+r.subAccount:"")),dv({display:"flex",gap:"7px",marginTop:"3px",alignItems:"center",flexWrap:"wrap"},r.cbNo?el("span",{style:{fontSize:"10px",fontWeight:"700",color:"var(--g)",background:"var(--g4)",borderRadius:"3px",padding:"1px 6px"}},r.cbNo):null,el("span",{style:{fontSize:"11px",color:"var(--ink4)"}},u2.name+" \u00b7 "+(r.date||""))))),el("div",{style:{fontFamily:"Inter,sans-serif",fontSize:"22px",fontWeight:"600",color:isCr?"var(--pos)":"var(--neg)"}},(isCr?"+":"-")+Rs(isCr?r.credit:r.debit))));vc2.appendChild(el("div",{style:{fontSize:"12px",color:"var(--ink2)",padding:"8px 10px",background:"var(--s2)",borderRadius:"6px",marginBottom:"6px"}},r.particulars||""));if(r.particularsUr)vc2.appendChild(el("div",{cls:"ur",style:{padding:"8px",background:"rgba(74,127,165,.08)",borderRadius:"5px",marginBottom:"10px",border:"1px solid rgba(74,127,165,.15)",fontSize:"13px"}},r.particularsUr));if(r.bill_photo){var iw2=dv({marginBottom:"10px",borderRadius:"7px",overflow:"hidden",border:"1px solid var(--bd)",cursor:"pointer"});iw2.appendChild(el("img",{src:r.bill_photo,style:{width:"100%",maxHeight:"150px",objectFit:"cover",display:"block"}}));iw2.addEventListener("click",function(){window.open(r.bill_photo,"_blank");});vc2.appendChild(iw2);}vc2.appendChild(el("div",{style:{fontSize:"12px",fontWeight:"500",marginBottom:"9px",color:r.filed?"var(--pos)":"var(--neg)"}},r.filed?"Bill filed by Danish":"Bill NOT filed yet"));var nta2=TA("",function(v){note3=v;},1,"Note...");nta2.style.marginBottom="8px";vc2.appendChild(nta2);var btns6=dv({display:"flex",gap:"7px",flexWrap:"wrap"});var rid2=r.id;
-btns6.appendChild(btn("Edit & Post",function(){
-  S.fd["dir_edit"]={_id:rid2,date:r.date||"",account:r.account||"",sub:r.subAccount||"",area:r.area||"",qty:r.qty||"",billNo:r.billNo||"",vendorName:r.vendorName||"",part:r.particulars||"",partUr:r.particularsUr||"",debit:r.debit||"",credit:r.credit||"",_postOnSave:true};
-  set({view:"dirEdit"});
-},"btn-o btn-sm"));
-btns6.appendChild(btn("Post",function(){var chP=[];S.cb=S.cb.map(function(e){if(e.id===rid2||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var nP=Object.assign({},e,{status:"posted",approvedBy:S.user,approvedAt:now2()});chP.push(nP);return nP;}return e;});chP.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_APPROVE","CB#"+r.cbNo);toast("Posted");render();},"btn-pos btn-sm"));btns6.appendChild(btn("Return",function(){if(!note3.trim()){toast("Enter reason",true);return;}var chR=[];S.cb=S.cb.map(function(e){if(e.id===rid2||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var nR=Object.assign({},e,{status:"rejected",rejection:"[Director] "+note3});chR.push(nR);return nR;}return e;});chR.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_REJECT","CB#"+r.cbNo);toast("Returned");render();},"btn-neg btn-sm"));vc2.appendChild(btns6);w.appendChild(vc2);});
+    w.appendChild(ApprovalTable(awaiting));
   }
 
   /* ATTENDANCE REVIEW — staff self-mark Present/Absent; a director confirms or overrides
@@ -4028,6 +4148,21 @@ function rCashFlow(){
 function rBank(){
   var tab=S.tab.bank||"ov";var w=el("div",{});
   w.appendChild(Tabs([{id:"ov",l:"Overview"},{id:"chq",l:"Issue Cheque"},{id:"dep",l:"Deposit"},{id:"xfer",l:"Transfer"},{id:"atm",l:"ATM Withdrawal"},{id:"recon",l:"Reconciliation"}],tab,function(id){set({tab:Object.assign({},S.tab,{bank:id})});}));
+  if(tab==="ov"&&!S.tab.bankOvSel&&ROLE_MAP[S.user]==="director"){
+    var AB=S.fd.addBank=S.fd.addBank||{open:false,name:"",modes:"Cheque+Online"};
+    var abx=dv({marginBottom:"12px"});
+    if(!AB.open)abx.appendChild(btn("\uFF0B Add new bank account",function(){AB.open=true;render();},"btn-o btn-sm"));
+    else{
+      var abf=dv({padding:"10px",border:"1px dashed var(--bd)",borderRadius:"8px",display:"flex",flexDirection:"column",gap:"8px"});
+      abf.appendChild(Fld("Bank / account name",Inp(AB.name,function(v){AB.name=v;},"text","e.g. HBL Current")));
+      abf.appendChild(Fld("Type",Sel(AB.modes,function(v){AB.modes=v;},[{v:"Cheque+Online",l:"Cheque + Online"},{v:"Online",l:"Online only"}])));
+      var abr=dv({display:"flex",gap:"8px"});
+      abr.appendChild(btn("Save bank",function(){if(addCustomBank(AB.name,AB.modes)){toast("Bank added");S.fd.addBank=null;render();}},"btn-g btn-sm"));
+      abr.appendChild(btn("Cancel",function(){AB.open=false;render();},"btn-o btn-sm"));
+      abf.appendChild(abr);abx.appendChild(abf);
+    }
+    w.appendChild(abx);
+  }
   if(tab==="ov"){
     var selectedBank=S.tab.bankOvSel||"";
     if(selectedBank){
