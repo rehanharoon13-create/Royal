@@ -1416,7 +1416,9 @@ function deriveCompany(account,sub){
 }
 function companyOf(e){
   if(e.company)return e.company;
-  return deriveCompany(e.account,e.subAccount)||"royal";
+  var d=deriveCompany(e.account,e.subAccount);if(d)return d;
+  var pa=COMPANY_ACCESS[e.person];if(pa&&pa.length===1)return pa[0];
+  return "royal";
 }
 function inCompany(e){var cc=curCompany();var c=companyOf(e);if(cc!=="all")return c===cc;var al=myCompanies();return al.length>=3||al.indexOf(c)>=0;}
 function entryCompany(fd){
@@ -3812,6 +3814,25 @@ function rLedger(){
   fb.appendChild(btn("\u2B07 Excel",function(){downloadViewLedgerExcel(posted,lv);},"btn-o btn-sm"));
   fb.appendChild(btn("\u2B07 PDF",function(){downloadViewLedgerPDF(posted,lv);},"btn-o btn-sm"));
   w.appendChild(fb);
+  /* Safety net: every posted entry must be visible somewhere. Count anything the current
+     filters hide, and let the director clear the company/person filters in one tap. */
+  (function(){
+    var allPosted=S.cb.filter(function(e){return e.status==="posted"&&canSeePerson(S.user,e.person);});
+    var hidden=allPosted.length-posted.length;
+    var filtered=!!(cf.person||cf.site||cf.search||cf.d1||cf.d2||curCompany()!=="all");
+    if(hidden>0&&filtered){
+      var nb=dv({background:"rgba(201,168,76,.12)",border:"1px solid rgba(201,168,76,.35)",borderRadius:"8px",padding:"8px 12px",marginBottom:"12px",fontSize:"12.5px",display:"flex",gap:"10px",alignItems:"center",flexWrap:"wrap"});
+      nb.appendChild(el("span",{},hidden+" posted entr"+(hidden===1?"y is":"ies are")+" hidden by the current filters (company / person / account / dates / search)."));
+      nb.appendChild(btn("Show everything",function(){try{if(myCompanies().length>1)setCompany("all");}catch(e){}set({cbf:{lv:cf.lv||"journal",sort:sortDir}});},"btn-g btn-sm"));
+      w.appendChild(nb);
+    }
+  })();
+  if(lv==="byP"){
+    var known={};U.forEach(function(u){known[u.id]=1;});
+    var strays={};posted.forEach(function(e){if(e.person&&!known[e.person])strays[e.person]=1;});
+    Object.keys(strays).forEach(function(pid){var mine=posted.filter(function(e){return e.person===pid;});var bal=mine.reduce(function(s,e){return s+parseFloat(e.credit||0)-parseFloat(e.debit||0);},0);
+      w.appendChild(Card(pid+" (not in team list)",el("span",{cls:"badge "+(bal>=0?"bg":"br")},(bal>=0?"In Hand: ":"Shortfall: ")+Rs(Math.abs(bal))),LedgerTable(mine,false,canEditRow,isDescL)));});
+  }
   if(lv==="byP"){U.forEach(function(u){if(!canSeePerson(S.user,u.id))return;var mine=posted.filter(function(e){return e.person===u.id;});if(!mine.length)return;var bal=mine.reduce(function(s,e){return s+parseFloat(e.credit||0)-parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge "+(bal>=0?"bg":"br")},(bal>=0?"In Hand: ":"Shortfall: ")+Rs(Math.abs(bal)));w.appendChild(Card(u.name,bb,LedgerTable(mine,false,canEditRow,isDescL)));});}
   else if(lv==="byS"){SITES.filter(function(s){return s!=="W-93";}).forEach(function(site){var rows=posted.filter(function(e){return e.account===site||e.subAccount===site;});if(!rows.length)return;var tot=rows.reduce(function(s,e){return s+parseFloat(e.debit||0);},0);var bb=el("span",{cls:"badge bgold"},"Spent: "+Rs(tot));w.appendChild(Card(site,bb,LedgerTable(rows,true,canEditRow,isDescL)));});}
   else w.appendChild(LedgerTable(posted,true,canEditRow,isDescL));
