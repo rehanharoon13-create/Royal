@@ -1537,6 +1537,36 @@ function cascadeLinked(src,oldAmt,newAmt,newDate){
   });
   return n;
 }
+/* After an edit, carry the OTHER fields to the paired leg(s) so both people's ledgers always agree.
+   Cash Given / Cash Received pairs: if the other person (Sub Account) was changed, the paired leg moves to that person's ledger.
+   Particulars and bill photo are mirrored on every linked cash-book leg. Returns number of legs changed. */
+function personFromCashLabel(lbl){
+  var nm=String(lbl||"").replace(/\s*cash\s*$/i,"").trim().toLowerCase();if(!nm)return "";
+  var u=(U||[]).find(function(x){return String(x.name||"").toLowerCase()===nm||String(x.id||"").toLowerCase()===nm;})
+     ||(U||[]).find(function(x){return String(x.name||"").toLowerCase().split(" ")[0]===nm;});
+  return u?u.id:"";
+}
+function mirrorLinkedCb(src,old){
+  var lid=src&&src.linkId;if(!lid)return 0;var n=0;
+  var isCash=src.account==="Cash Given"||src.account==="Cash Received";
+  var given=src.account==="Cash Given";
+  S.cb=S.cb.map(function(r){
+    if(r.linkId!==lid||r.id===src.id)return r;
+    var u=Object.assign({},r),ch=false;
+    if(isCash&&(r.account==="Cash Given"||r.account==="Cash Received")&&r.account!==src.account){
+      var np=personFromCashLabel(src.subAccount);
+      if(np&&np!==r.person&&(!old||src.subAccount!==old.subAccount)){u.person=np;ch=true;}
+      var otherName=(gU(src.person)||{}).name||src.person;var myName=(gU(u.person)||{}).name||u.person;
+      var pr=String(src.particulars||"");var parts=pr.split(" \u2014 ");var last=parts[parts.length-1];
+      var pre=/^Cash (given to|received from) /i.test(last)?parts.slice(0,-1).join(" \u2014 "):pr;
+      var np2=(pre?pre+" \u2014 ":"")+(given?"Cash received from "+otherName:"Cash given to "+otherName);
+      if(np2!==r.particulars){u.particulars=np2;ch=true;}
+    }else if(!isCash&&(src.particulars||"")!==(r.particulars||"")&&old&&(r.particulars||"")===(old.particulars||"")){u.particulars=src.particulars;ch=true;}
+    if(src.bill_photo&&src.bill_photo!==r.bill_photo){u.bill_photo=src.bill_photo;ch=true;}
+    if(ch){u.editedBy=S.user;u.editedAt=now2();svRow("cb","r7_cb",u);n++;return u;}
+    return r;});
+  return n;
+}
 /* AUTOMATIC LINK REPAIR: a cash payment to a vendor and the vendor-ledger payment for it are one transaction.
    If they were saved separately (e.g. a weak connection uploaded only one half), join them automatically when the match is unambiguous:
    same vendor, same amount (within Rs 1), same date, exactly one candidate on each side. Nothing is created or deleted. */
@@ -2537,7 +2567,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     if(compact){
       var cs=Array.prototype.slice.call(tr.children),o=showPerson?1:0;
       var cT=el("tr",{cls:tr.className});cT.style.cursor="pointer";
-      var dC=cs[1];dC.style.fontSize="11px";cT.appendChild(dC);
+      var dC=cs[1];dC.style.fontSize="11px";dC.style.whiteSpace="normal";dC.style.lineHeight="1.25";(function(){var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(r.date||"");if(m){var MN=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];dC.textContent="";dC.appendChild(el("div",{style:{fontWeight:"700",fontSize:"12px",color:"var(--ink)"}},parseInt(m[3],10)+" "+MN[parseInt(m[2],10)-1]));dC.appendChild(el("div",{style:{fontSize:"10px",color:"var(--ink4)"}},m[1]));}})();cT.appendChild(dC);
       var det=el("td",{style:{minWidth:"110px"}});
       det.appendChild(el("div",{style:{fontWeight:"600",fontSize:"13px"}},r.account||"\u2014"));
       var l2=[subShown(r),entryName(r,nameIx)].filter(Boolean).join(" \u2022 ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
@@ -3372,7 +3402,7 @@ function rMatEntry(kind){
   if(!F.partEdited){var a0=parseFloat(F.amount)||0;
     F.part=(F.mat&&a0)?((isCash?"Bought: ":"Delivered on credit: ")+F.mat+(q?" — "+q+(F.unit?" "+F.unit:""):"")+(rt?" @ Rs "+num(rt):"")+" = "+Rs(a0)+(vend?" from "+vend.name:"")+(F.usedFor?" · for "+F.usedFor:"")+(F.area?" · "+F.area:"")):"";}
   w.appendChild(Fld("Particulars (written for you — you can edit it)",TA(F.part,function(v){F.part=v;F.partEdited=true;},3,"")));
-  var PF="mat_photo_"+kind;w.appendChild(PhotoZone(PF,"Bill photo (optional)"));
+  var PF="mat_photo_"+kind;w.appendChild(PhotoZone(PF,(isCash&&F.mode==="bank")?"Bill / cheque / transfer picture (optional)":"Bill photo (optional)"));
   w.appendChild(btn(isCash?"Save cash purchase":"Save credit delivery",async function(){
     var amt=parseFloat(F.amount);var site=(F.site||"").trim();var mat=(F.mat||"").trim();
     if(!site){toast("Enter the site",true);return;}if(!mat){toast("Enter the type of material",true);return;}
@@ -3792,6 +3822,7 @@ function rAddCB(){
     }
     w.appendChild(giveFg);
     w.appendChild(Fld(isUr?"وجہ (اختیاری)":"Particulars (purpose of the money)",TA(isUr?fd.partUr:fd.part,function(v){if(isUr)fd.partUr=v;else fd.part=v;},2,isUr?"مثلاً: سائٹ اخراجات کے لیے":"e.g. For site expenses",isUr)));
+    w.appendChild(PhotoZone("give_photo",(fd.giveMode&&fd.giveMode!=="cash")?"Attach cheque / transfer picture (optional)":"Attach photo / proof (optional)"));
     w.appendChild(btn(isUr?"رقم دیں":"Give Cash",async function(){
       if(!fd.giveTo){toast(isUr?"وصول کنندہ منتخب کریں":"Select who to give cash to",true);return;}
       if(!fd.credit||!parseFloat(fd.credit)){toast(isUr?"رقم لکھیں":"Enter amount",true);return;}
@@ -3804,6 +3835,7 @@ function rAddCB(){
       var reasonTxt=partEn||"";
       var giveCbNo=nCBNo();
       var giveLinkId=uid();
+      var gPh=S.photo["give_photo"]||{};var gUrl="";if(gPh.b64){toast("Saving photo...",false,2500);gUrl=await sbUploadPhoto(gPh.b64,gPh.mime,"give_cash")||"";delete S.photo["give_photo"];}
       var gMode=fd.giveMode||"cash";var gBank=fd.giveBank||"";var gRef=fd.giveRef||"";
       if(gMode!=="cash"&&!gBank){toast("Choose the bank account the money comes from",true);return;}
       var gBankName=(BANKS.find(function(b){return b.id===gBank;})||{}).name||"";var gLabel=gMode==="cheque"?"Cheque":gMode==="bank"?"Bank transfer":"Online transfer";
@@ -3812,11 +3844,12 @@ function rAddCB(){
       var debitRow={id:uid(),person:actor(),date:giveDate,account:"Cash Given",subAccount:cashLabel(recipName),area:"",qty:"",billNo:"",particulars:(reasonTxt?reasonTxt+" — ":"")+"Cash given to "+recipName,particularsUr:partUr,debit:amt,credit:0,status:"posted",bill_photo:"",filed:true,rejection:"",cbNo:giveCbNo,siteNo:"",linkId:giveLinkId,created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
       /* Leg 2: credit the recipient. */
       var creditRow={id:uid(),person:fd.giveTo,date:giveDate,account:"Cash Received",subAccount:cashLabel(giverName),area:"",qty:"",billNo:"",particulars:(reasonTxt?reasonTxt+" — ":"")+"Cash received from "+giverName,particularsUr:partUr,debit:0,credit:amt,status:"posted",bill_photo:"",filed:true,rejection:"",cbNo:giveCbNo,siteNo:"",linkId:giveLinkId,created:now2(),approvedBy:S.user,editedBy:"",editedAt:""};
+      if(gUrl){debitRow.bill_photo=gUrl;creditRow.bill_photo=gUrl;}
       if(gMode==="cash"){S.cb=[...S.cb,debitRow,creditRow];svRow("cb","r7_cb",debitRow);svRow("cb","r7_cb",creditRow);}
       else{
         /* Paid out of a bank: the bank goes down, the team member's cash goes up. Still two linked sides. */
         creditRow.subAccount=gBankName+" ("+gLabel+")";creditRow.particulars=(reasonTxt?reasonTxt+" \u2014 ":"")+gLabel+(gRef?" ("+gRef+")":"")+" from "+gBankName;
-        var bkOut={id:uid(),bid:gBank,typ:"out",amount:amt,particulars:gLabel+" to "+recipName+(reasonTxt?" \u2014 "+reasonTxt:"")+(gRef?" (Ref "+gRef+")":""),chqNo:gMode==="cheque"?gRef:"",date:giveDate,linkId:giveLinkId,bill_photo:"",created:now2()};
+        var bkOut={id:uid(),bid:gBank,typ:"out",amount:amt,particulars:gLabel+" to "+recipName+(reasonTxt?" \u2014 "+reasonTxt:"")+(gRef?" (Ref "+gRef+")":""),chqNo:gMode==="cheque"?gRef:"",date:giveDate,linkId:giveLinkId,bill_photo:gUrl,created:now2()};
         S.cb=[...S.cb,creditRow];svRow("cb","r7_cb",creditRow);S.bank=[...S.bank,bkOut];svRow("bank","r7_bk",bkOut);
       }
       addAudit("GIVE_CASH",giverName+" \u2192 "+recipName+" Rs "+fd.credit);
@@ -3841,7 +3874,8 @@ function rAddCB(){
     }
     w.appendChild(takeFg);
     if(fd.takeFrom)w.appendChild(el("div",{cls:"al-b"},gU(fd.takeFrom).name+"'s cash in hand: "+Rs(pBal(fd.takeFrom))));
-    w.appendChild(Fld("Reason (optional)",TA(fd.part,function(v){fd.part=v;},2,"e.g. Returned unused site cash")));
+    w.appendChild(Fld("Particulars (purpose)",TA(fd.part,function(v){fd.part=v;},2,"e.g. Returned unused site cash")));
+    w.appendChild(PhotoZone("take_photo",(fd.recvMode&&fd.recvMode!=="cash")?"Attach cheque / transfer picture (optional)":"Attach photo / proof (optional)"));
     w.appendChild(btn("Take Cash",async function(){
       if(!fd.takeFrom){toast("Select who to take cash from",true);return;}
       if(!fd.credit||!parseFloat(fd.credit)){toast("Enter amount",true);return;}
@@ -3849,15 +3883,17 @@ function rAddCB(){
       var fromName=gU(tFrom).name;var meName=gU(actor()).name;var tReason=fd.part||"";
       var tNo=nCBNo();var tLink=uid();var tStatus=isDirTake?"posted":"awaiting_approval";
       var rMode=fd.recvMode||"cash";var rBank=fd.recvBank||"";var rRef=fd.recvRef||"";
+      var tPh=S.photo["take_photo"]||{};var tUrl="";if(tPh.b64){toast("Saving photo...",false,2500);tUrl=await sbUploadPhoto(tPh.b64,tPh.mime,"take_cash")||"";delete S.photo["take_photo"];}
       if(rMode!=="cash"&&!rBank){toast("Choose the bank account it was received into",true);return;}
       var rBankName=(BANKS.find(function(b){return b.id===rBank;})||{}).name||"";
       var rLabel=rMode==="cheque"?"Cheque":rMode==="bank"?"Bank transfer":"Online transfer";
       var outRow={id:uid(),person:tFrom,date:tDate,account:"Cash Given",subAccount:(rMode==="cash"?cashLabel(meName):rBankName+" ("+rLabel+")"),area:"",qty:"",billNo:"",particulars:(tReason?tReason+" — ":"")+(rMode==="cash"?"Cash taken by "+meName:rLabel+" "+(rRef?"("+rRef+") ":"")+"received by "+meName+" into "+rBankName),particularsUr:"",debit:tAmt,credit:0,status:tStatus,bill_photo:"",filed:true,rejection:"",cbNo:tNo,siteNo:"",linkId:tLink,created:now2(),approvedBy:isDirTake?S.user:"",editedBy:"",editedAt:""};
       var inRow={id:uid(),person:actor(),date:tDate,account:"Cash Received",subAccount:cashLabel(fromName),area:"",qty:"",billNo:"",particulars:(tReason?tReason+" — ":"")+"Cash taken from "+fromName,particularsUr:"",debit:0,credit:tAmt,status:tStatus,bill_photo:"",filed:true,rejection:"",cbNo:tNo,siteNo:"",linkId:tLink,created:now2(),approvedBy:isDirTake?S.user:"",editedBy:"",editedAt:""};
+      if(tUrl){outRow.bill_photo=tUrl;inRow.bill_photo=tUrl;}
       if(rMode==="cash"){S.cb=[...S.cb,outRow,inRow];svRow("cb","r7_cb",outRow);svRow("cb","r7_cb",inRow);}
       else{
         /* Not cash: the other person's cash goes down, the chosen bank goes up — still two linked sides. */
-        var bkIn={id:uid(),bid:rBank,typ:"in",amount:tAmt,particulars:rLabel+" from "+fromName+(tReason?" \u2014 "+tReason:"")+(rRef?" (Ref "+rRef+")":""),chqNo:rMode==="cheque"?rRef:"",date:tDate,linkId:outRow.linkId,bill_photo:"",created:now2()};
+        var bkIn={id:uid(),bid:rBank,typ:"in",amount:tAmt,particulars:rLabel+" from "+fromName+(tReason?" \u2014 "+tReason:"")+(rRef?" (Ref "+rRef+")":""),chqNo:rMode==="cheque"?rRef:"",date:tDate,linkId:outRow.linkId,bill_photo:tUrl,created:now2()};
         S.cb=[...S.cb,outRow];svRow("cb","r7_cb",outRow);S.bank=[...S.bank,bkIn];svRow("bank","r7_bk",bkIn);
       }
       addAudit("TAKE_CASH",meName+" \u2190 "+fromName+" Rs "+tAmt);
@@ -4310,7 +4346,7 @@ function rDirEdit(){
     S.cb=S.cb.map(function(e){return e.id!==fd._id?e:Object.assign({},e,{date:fd.date||e.date,account:fd.account,subAccount:fd.sub,area:fd.area,qty:fd.qty,billNo:fd.billNo,vendorName:fd.vendorName,particulars:fd.part,debit:parseFloat(fd.debit||0)||0,credit:parseFloat(fd.credit||0)||0,status:fd._postOnSave?"posted":e.status,approvedBy:fd._postOnSave?S.user:e.approvedBy,approvedAt:fd._postOnSave?now2():e.approvedAt,editedBy:S.user,editedAt:now2(),bill_photo:edPhotoUrl||e.bill_photo});});
     var updated=S.cb.find(function(e){return e.id===fd._id;});
     svRow("cb","r7_cb",updated);
-    if(oldCbE&&oldCbE.linkId){var newAmtE=parseFloat(updated.debit||0)||parseFloat(updated.credit||0);cascadeLinked(updated,oldAmtE,newAmtE,updated.date);}
+    if(oldCbE&&oldCbE.linkId){var newAmtE=parseFloat(updated.debit||0)||parseFloat(updated.credit||0);cascadeLinked(updated,oldAmtE,newAmtE,updated.date);mirrorLinkedCb(updated,oldCbE);}
     S.fd["dir_edit"]=null;
     toast(fd._postOnSave?"Corrected and posted":"Updated");
     if(isDirector&&!fd._postOnSave)S.cbf={lv:"journal",person:"",site:"",search:"",d1:"",d2:""};
