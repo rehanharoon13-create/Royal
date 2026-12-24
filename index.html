@@ -809,8 +809,10 @@ function canEditRow(row){
   if(!row)return false;
   if(ROLE_MAP[S.user]==="director")return true;
   if(row.account==="Cash Given"||row.account==="Cash Received")return false;
-  if(row.status==="posted")return canModifyPosted();
-  return row.person===S.user||canModifyPosted();
+  /* Everyone can correct entries in their own cash book, even after they are posted (every edit is recorded in the Audit Log
+     with who changed it and when). Changing entries in someone else's book needs the "Edit posted entries" permission. */
+  if(row.person===S.user)return true;
+  return canModifyPosted();
 }
 /* Staff designations (Supervisor, Sales, etc.) are no longer shown anywhere in the UI —
    only the person's name. Danish and directors still show their role, since those are
@@ -3219,7 +3221,7 @@ function addNewChips(fd){
   var isDirX=ROLE_MAP[S.user]==="director";var low=function(x){return String(x||"").trim().toLowerCase();};
   var row=dv({display:"flex",gap:"6px",flexWrap:"wrap",margin:"-4px 0 10px"});var any=false;
   var acct=(fd.account||"").trim(),sub=(fd.sub||"").trim(),nm=(fd.vendor||"").trim();
-  if(acct&&!effectiveAccounts().some(function(a){return low(a)===low(acct);})){
+  if(acct&&!effectiveAccounts().some(function(a){return low(a)===low(acct);})&&!effectiveSites().some(function(a){return low(a)===low(acct);})){
     any=true;
     if(isDirX){
       row.appendChild(btn("\uFF0B Add \""+acct+"\" as new account",function(){if(addCustomAccount(acct)){toast("Account added");render();}},"btn-o btn-sm"));
@@ -4082,9 +4084,25 @@ function returnEntry(r,reason){
   var ch=[];S.cb=S.cb.map(function(e){if(e.id===r.id||(r.linkId&&e.linkId===r.linkId&&e.status==="awaiting_approval")){var n=Object.assign({},e,{status:"rejected",rejection:"[Director] "+reason});ch.push(n);return n;}return e;});
   ch.forEach(function(x){svRow("cb","r7_cb",x);});addAudit("DIRECTOR_REJECT","CB#"+r.cbNo);
 }
+/* Quick fix in the approval window: Account / Sub Account are editable right in the row and save the moment you leave the box. */
+function ApprFld(r,field,listId,ph,w){
+  var key=field==="account"?"account":"subAccount";
+  if(ROLE_MAP[S.user]!=="director")return el("span",{style:{fontWeight:key==="account"?"500":"400"}},key==="account"?(r.account||""):subShown(r));
+  var i=el("input",{type:"text",value:String(key==="account"?(r.account||""):(r.subAccount||"")),placeholder:key==="account"?ph:(subShown(r)||ph)});
+  i.setAttribute("list",listId);
+  i.style.cssText="width:100%;min-width:"+(w||110)+"px;padding:6px 8px;font-size:12px;border:1px solid var(--bd);border-radius:6px;background:var(--s1);color:inherit;";
+  i.addEventListener("change",function(){
+    var v=i.value.trim();if(v===String(r[key]||""))return;
+    var oldV=r[key];r[key]=v;
+    S.cb=S.cb.map(function(e){if(e.id!==r.id)return e;var u=Object.assign({},e);u[key]=v;u.editedBy=S.user;u.editedAt=now2();svRow("cb","r7_cb",u);return u;});
+    addAudit("EDIT_IN_APPROVAL","CB#"+(r.cbNo||"")+" "+key+": "+(oldV||"")+" \u2192 "+v);
+    i.style.borderColor="var(--pos)";toast("Saved");
+  });
+  return i;
+}
 function ApprovalTable(rows){
   var nameIx=buildNameIdx();var compact=ledCompact()||isMobLayout();
-  var cols=compact?["Date","Account / Details","Debit","Credit",""]:["Date","Person","CB#","Account","Sub","Name","Particulars","Debit","Credit","Bill",""];
+  var cols=compact?["Date","Account / Details","Debit","Credit"]:["Date","Person","CB#","Account","Sub","Name","Particulars","Debit","Credit","Bill",""];
   var thead=el("thead",{},el("tr",{}));
   cols.forEach(function(c){var th=el("th",{},["Debit","Credit"].indexOf(c)>=0?c+" (Rs)":c);if(c==="Debit"||c==="Credit")th.style.textAlign="right";thead.querySelector("tr").appendChild(th);});
   var tbody=el("tbody",{});
@@ -4096,14 +4114,23 @@ function ApprovalTable(rows){
     act.appendChild(el("button",{style:{background:"var(--pos)",border:"none",color:"#fff",borderRadius:"6px",padding:"7px 12px",cursor:"pointer",fontSize:"13px",fontWeight:"700",marginRight:"4px"},onClick:function(){approveEntry(r);toast("Approved");render();}},"✓ Approve"));
     act.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"6px",padding:"7px 9px",cursor:"pointer",fontSize:"12px",marginRight:"4px"},onClick:function(){S.fd["dir_edit"]={_id:r.id,date:r.date||"",account:r.account||"",sub:r.subAccount||"",area:r.area||"",qty:r.qty||"",billNo:r.billNo||"",vendorName:r.vendorName||"",part:r.particulars||"",partUr:r.particularsUr||"",debit:r.debit||"",credit:r.credit||"",_postOnSave:true};set({view:"dirEdit"});}},"✏"));
     act.appendChild(el("button",{style:{background:"var(--neg2)",border:"1px solid rgba(184,92,74,.25)",color:"var(--neg)",borderRadius:"6px",padding:"7px 9px",cursor:"pointer",fontSize:"12px"},onClick:function(){var why=window.prompt("Reason for returning this entry:");if(!why||!why.trim())return;returnEntry(r,why.trim());toast("Returned");render();}},"↩"));
+    act.appendChild(el("button",{title:"Delete this entry",style:{background:"var(--neg)",border:"none",color:"#fff",borderRadius:"6px",padding:"7px 9px",cursor:"pointer",fontSize:"12px",marginLeft:"4px"},onClick:function(){
+      var legs=S.cb.filter(function(e){return e.id===r.id||(r.linkId&&e.linkId===r.linkId&&(e.status==="awaiting_approval"||e.status==="escalated"));});
+      var amt=parseFloat(r.debit||0)||parseFloat(r.credit||0);
+      if(!confirm("Delete this entry permanently?\n\n"+(r.account||"")+(r.subAccount?" / "+r.subAccount:"")+" \u2014 Rs "+num(amt)+(legs.length>1?"\n(its "+(legs.length-1)+" linked pending entr"+(legs.length>2?"ies":"y")+" will be deleted too)":"")+"\n\nThis cannot be undone."))return;
+      legs.forEach(function(e){removeRow("cb","r7_cb",e.id);});
+      addAudit("DELETE_IN_APPROVAL","CB#"+(r.cbNo||"")+" "+(r.account||"")+" Rs "+num(amt)+(legs.length>1?" (+"+(legs.length-1)+" linked)":""));
+      toast("Deleted");render();
+    }},"\uD83D\uDDD1"));
     var photo=el("td",{});if(r.bill_photo&&!isPendingPhoto(r.bill_photo))photo.appendChild(el("a",{href:r.bill_photo,target:"_blank",style:{fontSize:"11px",color:"var(--g)",fontWeight:"600"}},"View"));else photo.textContent="—";
     if(compact){
       tr.appendChild(td(r.date||"",{fontSize:"11px",color:"var(--ink3)",whiteSpace:"nowrap"}));
       var det=el("td",{style:{minWidth:"110px"}});
-      det.appendChild(el("div",{style:{fontWeight:"600",fontSize:"13px"}},r.account||"—"));
-      var l2=[subShown(r),entryName(r,nameIx),gU(r.person).name].filter(Boolean).join(" • ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
+      det.appendChild(ApprFld(r,"account","dl_ap_acc","Account",90));det.appendChild(el("div",{style:{height:"4px"}}));det.appendChild(ApprFld(r,"sub","dl_ap_sub","Sub account",90));
+      var l2=[entryName(r,nameIx),gU(r.person).name].filter(Boolean).join(" • ");if(l2)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)"}},l2));
       if(r.particulars)det.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)"}},r.particulars));
       if(r.bill_photo&&!isPendingPhoto(r.bill_photo))det.appendChild(el("a",{href:r.bill_photo,target:"_blank",style:{fontSize:"11px",color:"var(--g)",fontWeight:"600"}},"View bill"));
+      var abox=dv({display:"flex",gap:"4px",marginTop:"8px",flexWrap:"wrap"});Array.prototype.slice.call(act.children).forEach(function(bn){bn.style.margin="0";abox.appendChild(bn);});det.appendChild(abox);
       tr.appendChild(det);
       tr.appendChild(td(r.debit?num(r.debit):"",{textAlign:"right",color:"var(--neg)",fontWeight:"600",fontSize:"13px"}));
       tr.appendChild(td(r.credit?num(r.credit):"",{textAlign:"right",color:"var(--pos)",fontWeight:"600",fontSize:"13px"}));
@@ -4111,17 +4138,20 @@ function ApprovalTable(rows){
       tr.appendChild(td(r.date||"",{color:"var(--ink3)",whiteSpace:"nowrap",fontSize:"12px"}));
       tr.appendChild(td(gU(r.person).name,{fontSize:"12px"}));
       var cbCell=el("td",{});if(r.cbNo)cbCell.appendChild(el("span",{style:{fontSize:"10px",fontWeight:"700",color:"var(--g)",background:"var(--g4)",borderRadius:"3px",padding:"2px 7px"}},r.cbNo));tr.appendChild(cbCell);
-      tr.appendChild(td(r.account||"",{fontWeight:"500"}));
-      tr.appendChild(td(subShown(r),{color:"var(--ink3)"}));
+      tr.appendChild(td(ApprFld(r,"account","dl_ap_acc","Account",120)));
+      tr.appendChild(td(ApprFld(r,"sub","dl_ap_sub","Sub account",110)));
       tr.appendChild(td(entryName(r,nameIx),{color:"var(--ink3)",fontSize:"12px"}));
       tr.appendChild(td(r.particulars||"",{fontSize:"12px",maxWidth:"220px",wordBreak:"break-word"}));
       tr.appendChild(td(r.debit?num(r.debit):"",{textAlign:"right",color:"var(--neg)",fontWeight:"600",fontSize:"15px",whiteSpace:"nowrap"}));
       tr.appendChild(td(r.credit?num(r.credit):"",{textAlign:"right",color:"var(--pos)",fontWeight:"600",fontSize:"15px",whiteSpace:"nowrap"}));
       tr.appendChild(photo);
     }
-    tr.appendChild(act);tbody.appendChild(tr);
+    if(!compact)tr.appendChild(act);tbody.appendChild(tr);
   });
-  var wrap=el("div",{cls:"tbl-wrap"});var tb=el("table",{},thead,tbody);if(compact)tb.style.width="100%";wrap.appendChild(tb);return wrap;
+  var wrap=el("div",{cls:"tbl-wrap"});var tb=el("table",{},thead,tbody);if(compact)tb.style.width="100%";wrap.appendChild(tb);
+  var dlA=el("datalist",{id:"dl_ap_acc"});effectiveAccounts().concat(effectiveSites()).forEach(function(a){dlA.appendChild(el("option",{value:a}));});
+  var dlS=el("datalist",{id:"dl_ap_sub"});effectiveSubs().forEach(function(a){dlS.appendChild(el("option",{value:a}));});
+  wrap.appendChild(dlA);wrap.appendChild(dlS);return wrap;
 }
 function rDirApp(){
   var queue=S.cb.filter(function(e){return e.status==="awaiting_approval"||e.status==="escalated";}).sort(function(a,b){return a.created>b.created?1:-1;});
@@ -4295,13 +4325,29 @@ function rDirEdit(){
   var w=el("div",{});
   w.appendChild(el("div",{cls:"al-w"},fd._postOnSave?"Correct this entry, then Post — it will be approved immediately.":(isDirector?"Director Edit — changes apply immediately":"Editing your own entry")));
   /* Same layout and helpers as the New Entry screen, so an edit looks and works exactly like entering it fresh. */
+  if(fd.person===undefined)fd.person=targetRow?targetRow.person:S.user;
+  if(fd.company===undefined)fd.company=(targetRow&&targetRow.company)||"";
+  if(isDirector&&targetRow&&targetRow.account!=="Cash Given"&&targetRow.account!=="Cash Received"){
+    var whoBar=dv({display:"flex",alignItems:"center",gap:"10px",flexWrap:"wrap",padding:"10px 12px",marginBottom:"12px",borderRadius:"8px",border:"1px solid var(--bd)"});
+    whoBar.appendChild(el("span",{style:{fontSize:"12px",fontWeight:"700"}},"Entering as"));
+    whoBar.appendChild(Sel(fd.person,function(v){fd.person=v;},U.map(function(u){return{v:u.id,l:u.name+(u.id===S.user?" (myself)":"")};})));
+    whoBar.appendChild(el("span",{style:{fontSize:"11px",color:"var(--ink3)"}},"The entry sits in this person's cash book."));
+    w.appendChild(whoBar);
+  }
+  (function(){
+    var cur=!targetRow?"expense":targetRow.account==="Cash Given"?"give":targetRow.account==="Cash Received"?"take":targetRow.account==="Vendor"?"payVendor":targetRow.account==="Office Exp"?"office":"expense";
+    var types=[{v:"client",l:"Client Payment Received"},{v:"matCash",l:"Material Cash Purchase"},{v:"payContr",l:"Contractor Payment"},{v:"payVendor",l:"Vendor Payment (credit material)"},{v:"matCredit",l:"Material Arrival on Credit"},{v:"give",l:"Give Cash to Team Member"},{v:"take",l:"Take Cash from Team Member"},{v:"transfer",l:"Transfer Between Accounts"},{v:"withdraw",l:"Director Personal Withdrawals"},{v:"zaheer",l:"Zaheer / Ather A/c"},{v:"office",l:"Office Exp."},{v:"otherExp",l:"Other Exp."},{v:"expense",l:"Other Entries (custom)"},{v:"bulk",l:"Bulk Entry (Excel style)"}];
+    var tr0=el("div",{cls:"typechips"});
+    types.forEach(function(o){var on=o.v===cur;var b=el("button",{cls:"tchip"+(on?" on":""),type:"button",disabled:true},o.l);if(!on){b.style.opacity="0.4";b.style.cursor="default";}tr0.appendChild(b);});
+    w.appendChild(Fld("Entry Type",tr0));
+  })();
   var FIDE="dir_edit_photo";
   var dlAcc=el("datalist",{id:"dl_de_acc"});effectiveAccounts().forEach(function(a){dlAcc.appendChild(el("option",{value:a}));});
   var subOptsE=fd.account==="Office Exp"?officeExpSubOptions():effectiveSubs();
   var dlSub=el("datalist",{id:"dl_de_sub"});subOptsE.forEach(function(a){dlSub.appendChild(el("option",{value:a}));});
   var dlVndE=el("datalist",{id:"dl_de_vnd"});Array.from(new Set(S.vendors.map(function(v){return v.name;}).concat(S.contractors.map(function(c){return c.name;})))).forEach(function(n){dlVndE.appendChild(el("option",{value:n}));});
   w.appendChild(dlAcc);w.appendChild(dlSub);w.appendChild(dlVndE);
-  w.appendChild(dv({background:"var(--g4)",border:"1px solid rgba(143,133,118,.2)",borderRadius:"6px",padding:"8px 12px",marginBottom:"12px",fontSize:"12px"},el("span",{style:{fontWeight:"700",color:"var(--g)"}},(targetRow&&targetRow.cbNo)||"")));
+  w.appendChild(dv({background:"var(--g4)",border:"1px solid rgba(143,133,118,.2)",borderRadius:"6px",padding:"8px 12px",marginBottom:"12px",fontSize:"12px"},el("span",{style:{fontWeight:"700",color:"var(--g)"}},(targetRow&&targetRow.cbNo)?("CB-"+String(targetRow.cbNo).replace(/^CB-?/i,"").padStart(3,"0")):"")));
   (function(){
     var mine=S.cb.filter(function(e){return e.person===(targetRow?targetRow.person:actor())&&e.account;}).slice(-120);
     var cnt={};mine.forEach(function(e){cnt[e.account]=(cnt[e.account]||0)+1;});
@@ -4321,11 +4367,13 @@ function rDirEdit(){
   w.appendChild(fg);
   var _ancE=addNewChips({account:fd.account,sub:fd.sub,vendor:fd.vendorName});if(_ancE)w.appendChild(_ancE);
   var moreE=!!(fd.area||fd.qty||fd.billNo||S.tab.deMore);
-  w.appendChild(btn(moreE?"\u25B2 Fewer details":"\u25BC More details (area, qty, bill no.)",function(){set({tab:Object.assign({},S.tab,{deMore:!S.tab.deMore})});},"btn-o btn-sm"));
+  w.appendChild(btn(moreE?"\u25B2 Fewer details":"\u25BC More details (area, qty, bill no., company)",function(){set({tab:Object.assign({},S.tab,{deMore:!S.tab.deMore})});},"btn-o btn-sm"));
   if(moreE){var fgm=el("div",{cls:"fg",style:{marginTop:"8px"}});
     fgm.appendChild(Fld("Area",Inp(fd.area,function(v){fd.area=v;},"text")));
     fgm.appendChild(Fld("Qty",Inp(fd.qty,function(v){fd.qty=v;},"number")));
-    fgm.appendChild(Fld("Bill #",Inp(fd.billNo,function(v){fd.billNo=v;},"text")));w.appendChild(fgm);}
+    fgm.appendChild(Fld("Bill #",Inp(fd.billNo,function(v){fd.billNo=v;},"text")));w.appendChild(fgm);
+    if(myCompanies().length>1){var autoCoE=entryCompany(Object.assign({},targetRow||{},{company:"",account:fd.account,sub:fd.sub,vendor:fd.vendorName}));
+      w.appendChild(Fld("Company",Sel(fd.company||"",function(v){fd.company=v;},[{v:"",l:"Auto \u2014 "+companyName(autoCoE)}].concat(myCompanies().map(function(c){return{v:c,l:companyName(c)};})).concat([{v:"shared",l:companyName("shared")}]))));}}
   w.appendChild(el("div",{style:{height:"8px"}}));
   w.appendChild(Fld("Particulars / Description",TA(fd.part,function(v){fd.part=v;},3,"Describe the transaction...")));
   var isInE=(parseFloat(fd.credit||0)>0&&!(parseFloat(fd.debit||0)>0))||fd._dirIn===true;
@@ -4343,15 +4391,13 @@ function rDirEdit(){
     if(!fd.account){toast("Enter account",true);return;}
     var edPh=S.photo["dir_edit_photo"]||{};var edPhotoUrl="";
     if(edPh.b64){toast("Saving photo...",false,2500);edPhotoUrl=await sbUploadPhoto(edPh.b64,edPh.mime,"edit")||"";delete S.photo["dir_edit_photo"];}
-    /* canEditRow already guarantees a non-director can never reach this screen for an
-       entry that's already posted — so status never needs to change here on save,
-       for anyone, EXCEPT the explicit "Edit & Post" path from Director Approval
+    /* Status never changes on save, for anyone, EXCEPT the explicit "Edit & Post" path from Director Approval
        (_postOnSave), where the director is deliberately correcting an entry as part
        of approving it in one motion, instead of posting it wrong or rejecting it
        outright and forcing a full staff resubmission for a small fix. */
     addAudit(fd._postOnSave?"DIRECTOR_EDIT_AND_POST":"EDIT","CB#"+fd._id);
     var oldCbE=S.cb.find(function(e){return e.id===fd._id;});var oldAmtE=oldCbE?(parseFloat(oldCbE.debit||0)||parseFloat(oldCbE.credit||0)):0;
-    S.cb=S.cb.map(function(e){return e.id!==fd._id?e:Object.assign({},e,{date:fd.date||e.date,account:fd.account,subAccount:fd.sub,area:fd.area,qty:fd.qty,billNo:fd.billNo,vendorName:fd.vendorName,particulars:fd.part,debit:parseFloat(fd.debit||0)||0,credit:parseFloat(fd.credit||0)||0,status:fd._postOnSave?"posted":e.status,approvedBy:fd._postOnSave?S.user:e.approvedBy,approvedAt:fd._postOnSave?now2():e.approvedAt,editedBy:S.user,editedAt:now2(),bill_photo:edPhotoUrl||e.bill_photo});});
+    S.cb=S.cb.map(function(e){return e.id!==fd._id?e:Object.assign({},e,{date:fd.date||e.date,account:fd.account,subAccount:fd.sub,area:fd.area,qty:fd.qty,billNo:fd.billNo,vendorName:fd.vendorName,particulars:fd.part,debit:parseFloat(fd.debit||0)||0,credit:parseFloat(fd.credit||0)||0,status:fd._postOnSave?"posted":e.status,approvedBy:fd._postOnSave?S.user:e.approvedBy,approvedAt:fd._postOnSave?now2():e.approvedAt,editedBy:S.user,editedAt:now2(),bill_photo:edPhotoUrl||e.bill_photo,person:(isDirector&&fd.person)?fd.person:e.person,company:fd.company!==undefined?fd.company:e.company});});
     var updated=S.cb.find(function(e){return e.id===fd._id;});
     svRow("cb","r7_cb",updated);
     if(oldCbE&&oldCbE.linkId){var newAmtE=parseFloat(updated.debit||0)||parseFloat(updated.credit||0);cascadeLinked(updated,oldAmtE,newAmtE,updated.date);mirrorLinkedCb(updated,oldCbE);}
