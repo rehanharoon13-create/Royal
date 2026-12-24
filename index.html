@@ -2396,6 +2396,13 @@ function render(){
   _rendering=true;
   try{
     if(!S.user)return;
+    if(S._replace){
+      var _rp=S._replace;var _known={};_rp.ids.forEach(function(i){_known[i]=1;});
+      var _fresh=S.cb.some(function(e){return !_known[e.id];});
+      if(_fresh){S._replace=null;var _old=S.cb.filter(function(e){return e.id===_rp.id;})[0];
+        if(_old){try{addAudit("DELETE_REPLACED","Entry "+(_rp.label||_old.id)+" "+(_old.account||"")+" Rs"+(_old.debit||_old.credit||0)+" replaced by new type");}catch(e){}removeRow("cb","r7_cb",_rp.id);toast("New entry posted \u2014 old entry removed");}}
+      else if(S.view!=="addCB"&&S.view!=="dirEdit"&&S.view!=="inbox")S._replace=null;
+    }
     var page=document.getElementById("pg");if(!page)return;
     page.innerHTML="";
     var content;
@@ -2805,6 +2812,7 @@ function qaLoad(cat){
   if(saved&&saved.order){saved.order.forEach(function(id){if(has(id)&&order.indexOf(id)<0)order.push(id);});on=Object.assign({},saved.on||{});}
   else{QA_DEFAULT.forEach(function(id){if(has(id)&&order.indexOf(id)<0){order.push(id);on[id]=true;}});}
   cat.forEach(function(c){if(order.indexOf(c.id)<0){order.push(c.id);if(!(c.id in on))on[c.id]=false;}});
+  if(has("dirApp"))on.dirApp=true;
   return {order:order,on:on};
 }
 function qaSave(cfg){try{localStorage.setItem("royal_qa_"+S.user,JSON.stringify(cfg));}catch(e){}}
@@ -3016,7 +3024,9 @@ function rExecDash(){
     eb.appendChild(btn("Reset to default",function(){try{localStorage.removeItem("royal_dash_"+S.user);}catch(e){}render();},"btn-o btn-sm"));
     w.appendChild(ec);
   }
-  cfg.order.forEach(function(id){if(!cfg.on[id]||!WID[id])return;var node=null;try{node=WID[id]();}catch(e){console.warn("widget",id,e);}if(node){node.style.marginBottom=node.style.marginBottom||"14px";w.appendChild(node);}});
+  /* Pending approvals are pinned: they can never be hidden from the main page */
+  if(!editing){try{var pn=WID.pending();if(pn){pn.style.marginBottom="14px";w.appendChild(pn);}}catch(e){}}
+  cfg.order.forEach(function(id){if(!cfg.on[id]||!WID[id]||(id==="pending"&&!editing))return;var node=null;try{node=WID[id]();}catch(e){console.warn("widget",id,e);}if(node){node.style.marginBottom=node.style.marginBottom||"14px";w.appendChild(node);}});
   return w;
 }
 function dashCfgLoad(catalog){
@@ -3732,6 +3742,20 @@ function rInbox(){
   return w;
 }
 
+function changeEntryType(row,o){
+  var amt=parseFloat(row.debit||0)||parseFloat(row.credit||0)||"";
+  var simple={office:"Office Exp",otherExp:"Other Exp"};
+  if(!confirm("Change this entry to \""+o.l+"\"?\n\nYou will re-enter it on the New Entry screen (details pre-filled). The old entry is deleted automatically when the new one is posted. If you leave without posting, nothing changes."))return;
+  var base={mode:o.v,date:row.date||today(),account:row.account||"",sub:row.subAccount||row.sub||"",area:"",qty:"",rate:"",vendor:"",billNo:"",part:row.particulars||"",partUr:"",debit:row.debit?String(row.debit):"",credit:row.credit?String(row.credit):"",giveTo:"",_fix:null};
+  if(simple[o.v])base.account=simple[o.v];
+  S.fd.addCB=base;
+  ["payVendor","payContr"].forEach(function(k){if(o.v===k)S.fd["payout_"+k]={who:"",amount:String(amt),date:row.date||today(),from:"cash:"+actor(),account:row.account||"",sub:row.subAccount||row.sub||"",part:row.particulars||"",stage:""};});
+  if(o.v==="zaheer")S.fd.zaheer_f={who:"Zaheer",sub:"",amount:String(amt),date:row.date||today(),mode:"cash",cashBy:actor(),bankId:"",part:row.particulars||"",ref:""};
+  if(o.v==="transfer")S.fd.xfer_accounts={from:"",fromSub:"",to:"",toSub:"",amount:String(amt),date:row.date||today(),reason:row.particulars||"",reasonUr:""};
+  S._replace={id:row.id,ids:S.cb.map(function(e){return e.id;}),label:(row.cbNo?"CB-"+String(row.cbNo).padStart(3,"0"):"")};
+  S.fd.dir_edit=null;
+  set({view:"addCB"});
+}
 function rAddCB(){
   var FID="addCB";
   if(!S.fd[FID])S.fd[FID]={mode:"expense",date:today(),account:"",sub:"",area:"",qty:"",rate:"",vendor:"",billNo:"",part:"",partUr:"",debit:"",credit:"",giveTo:"",_fix:null};
@@ -3739,6 +3763,7 @@ function rAddCB(){
   var isDir=ROLE_MAP[S.user]==="director";
   var isUr=isUrdu();
   var w=el("div",{});
+  if(S._replace)w.appendChild(el("div",{cls:"al-w"},"Replacing "+(S._replace.label||"an entry")+" \u2014 the old entry is deleted automatically once you post this new one."));
   if(canUrdu())w.appendChild(LangToggle());
   if(isDir)w.appendChild(el("div",{cls:"al-b"},"Director entry — posts directly to ledger"));
 
@@ -4338,7 +4363,15 @@ function rDirEdit(){
     var cur=!targetRow?"expense":targetRow.account==="Cash Given"?"give":targetRow.account==="Cash Received"?"take":targetRow.account==="Vendor"?"payVendor":targetRow.account==="Office Exp"?"office":"expense";
     var types=[{v:"client",l:"Client Payment Received"},{v:"matCash",l:"Material Cash Purchase"},{v:"payContr",l:"Contractor Payment"},{v:"payVendor",l:"Vendor Payment (credit material)"},{v:"matCredit",l:"Material Arrival on Credit"},{v:"give",l:"Give Cash to Team Member"},{v:"take",l:"Take Cash from Team Member"},{v:"transfer",l:"Transfer Between Accounts"},{v:"withdraw",l:"Director Personal Withdrawals"},{v:"zaheer",l:"Zaheer / Ather A/c"},{v:"office",l:"Office Exp."},{v:"otherExp",l:"Other Exp."},{v:"expense",l:"Other Entries (custom)"},{v:"bulk",l:"Bulk Entry (Excel style)"}];
     var tr0=el("div",{cls:"typechips"});
-    types.forEach(function(o){var on=o.v===cur;var b=el("button",{cls:"tchip"+(on?" on":""),type:"button",disabled:true},o.l);if(!on){b.style.opacity="0.4";b.style.cursor="default";}tr0.appendChild(b);});
+    var linkedRow=!!(targetRow&&targetRow.linkId);
+    types.forEach(function(o){var on=o.v===cur;var b=el("button",{cls:"tchip"+(on?" on":""),type:"button"},o.l);
+      if(!on){
+        if(linkedRow||!targetRow){b.disabled=true;b.style.opacity="0.4";b.style.cursor="not-allowed";b.title="This entry is part of a linked pair (cash transfer). Use Undo / delete and re-enter it.";}
+        else b.addEventListener("click",function(){changeEntryType(targetRow,o);});
+      }
+      tr0.appendChild(b);});
+    if(linkedRow)tr0.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)",width:"100%",marginTop:"6px"}},"Linked cash-transfer entries can't switch type \u2014 delete the pair and re-enter."));
+    else tr0.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink3)",width:"100%",marginTop:"6px"}},"Tap another type to re-enter this entry as that type. The old entry is removed automatically once the new one is posted."));
     w.appendChild(Fld("Entry Type",tr0));
   })();
   var FIDE="dir_edit_photo";
