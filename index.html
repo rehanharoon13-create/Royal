@@ -112,7 +112,7 @@ input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:1p
 #sb.col{width:54px}
 #sb.col .nl,.sbl,.nb3{display:none!important}
 #sb.col .ni{justify-content:center;padding:9px 0;margin:1px 4px}
-#mn{flex:1;margin-left:var(--sw);display:flex;flex-direction:column;transition:margin-left .25s;min-height:100vh;min-height:100dvh}
+#mn{flex:1;min-width:0;margin-left:var(--sw);display:flex;flex-direction:column;transition:margin-left .25s;min-height:100vh;min-height:100dvh}
 #sb.col~#mn{margin-left:54px}
 .slogo{padding:20px 16px 16px;display:flex;align-items:center;gap:11px;border-bottom:1px solid rgba(255,255,255,.05)}
 .slogo-i{width:38px;height:38px;border-radius:8px;background:linear-gradient(135deg,var(--g3),var(--g));display:flex;align-items:center;justify-content:center;font-family:"Cormorant Garamond",serif;font-size:21px;color:#fff;font-weight:700;flex-shrink:0}
@@ -160,6 +160,8 @@ tr:hover td{background:var(--s2)}
 .crow td{background:rgba(94,140,106,.05)}
 .drow td{background:rgba(184,92,74,.04)}
 .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+#pg{min-width:0}
+.tbl-wrap td.stk{position:sticky;right:0;z-index:2;background:rgba(250,248,243,.97);box-shadow:-10px 0 14px -10px rgba(110,100,80,.28)}
 .badge{display:inline-flex;align-items:center;border-radius:4px;padding:3px 9px;font-size:10px;font-weight:600;letter-spacing:.04em}
 .bg{background:var(--pos2);color:var(--pos)}
 .br{background:var(--neg2);color:var(--neg)}
@@ -781,7 +783,7 @@ var svCB=function(){sv("r7_cb",S.cb);};
 /* Incremental save — pushes ONLY the one changed row instead of re-uploading the entire array.
    Use this for every single add/edit from here on; sv() stays only for bulk imports/migrations.
    localKey e.g. "r7_cb", row is the single object that changed (already updated in S[stateKey] by the caller). */
-var APP_VERSION="2026-12-09";
+var APP_VERSION="2026-12-24";
 var _recentUp={};
 function svRow(stateKey,localKey,row){
   try{if(row&&row.id)_recentUp[row.id]=Date.now();}catch(e){}
@@ -2298,7 +2300,7 @@ function renderTopbar(){
 
 function renderBnav(){
   var bn=document.getElementById("bnav");if(!S.user){bn.style.display="none";return;}
-  bn.innerHTML="";bn.style.display="block";
+  bn.innerHTML="";bn.style.display="";
   var role=ROLE_MAP[S.user]||"staff";
   var items=S.user==="usman_draft"?[{id:"dash",icon:"⌂",l:"Home"},{id:"att",icon:"✓",l:"Attend"}]:(role==="staff"&&userPerms(S.user).staffCash)?BNAV.staff.slice(0,2).concat([{id:"ldg",icon:"≡",l:"Ledger"}],BNAV.staff.slice(2)):(BNAV[role]||BNAV.staff);
   var row=el("div",{cls:"bnitems"});
@@ -2555,7 +2557,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     var stc=el("td",{});stc.appendChild(Badge(r.status||"posted"));tr.appendChild(stc);
     var billc=el("td",{});if(r.bill_photo&&isPendingPhoto(r.bill_photo))billc.appendChild(el("span",{style:{fontSize:"11px",color:"var(--ink4)"}},"\u23F3 waiting"));else if(r.bill_photo)billc.appendChild(el("a",{href:r.bill_photo,target:"_blank",style:{fontSize:"11px",color:"var(--g)",fontWeight:"600"}},"View"));else{billc.style.color="var(--ink4)";billc.textContent="—";}tr.appendChild(billc);
     if(anyEditable){
-      var ec=el("td",{style:{whiteSpace:"nowrap"}});
+      var ec=el("td",{style:{whiteSpace:"nowrap"}});ec.className="stk";if(canReorder())ec.style.right="84px";
       if(editCheck(r)){
         var rid=r.id;
         ec.appendChild(el("button",{style:{background:"var(--g4)",border:"1px solid rgba(143,133,118,.25)",color:"var(--g)",borderRadius:"4px",padding:"4px 8px",cursor:"pointer",fontSize:"11px",marginRight:"4px"},onClick:function(){S.fd["dir_edit"]={_id:rid,date:r.date||"",account:r.account||"",sub:r.subAccount||"",area:r.area||"",qty:r.qty||"",billNo:r.billNo||"",vendorName:r.vendorName||"",part:r.particulars||"",partUr:r.particularsUr||"",debit:r.debit||"",credit:r.credit||""};set({view:"dirEdit"});}},"\u270F Edit"));
@@ -2563,7 +2565,7 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
       }
       tr.appendChild(ec);
     }
-    if(canReorder()){var mvc=el("td",{});mvc.appendChild(RowTools("cb",chronoRows,desc?rows.length-1-i:i,{desc:desc}));tr.appendChild(mvc);}
+    if(canReorder()){var mvc=el("td",{cls:"stk",style:{minWidth:"84px",width:"84px",right:"0"}});mvc.appendChild(RowTools("cb",chronoRows,desc?rows.length-1-i:i,{desc:desc}));tr.appendChild(mvc);}
     if(compact){
       var cs=Array.prototype.slice.call(tr.children),o=showPerson?1:0;
       var cT=el("tr",{cls:tr.className});cT.style.cursor="pointer";
@@ -2586,6 +2588,12 @@ function LedgerTable(rows,showPerson,canEditFn,desc){
     }
     tbody.appendChild(tr);
   });
+  /* A column nobody has filled in (Area, Qty, Bill#, Name) takes no room, so the Edit / Delete buttons stay on screen. */
+  if(!compact){try{var ths=thead.querySelectorAll("th");["Area","Qty","Bill#","Name"].forEach(function(lb){
+    var ix=-1;for(var k=0;k<ths.length;k++){if(ths[k].textContent===lb){ix=k;break;}}if(ix<0)return;
+    var cells=Array.prototype.slice.call(tbody.querySelectorAll("tr > td:nth-child("+(ix+1)+")"));
+    if(cells.length&&cells.every(function(c){return !String(c.textContent||"").trim();})){ths[ix].style.display="none";cells.forEach(function(c){c.style.display="none";});}
+  });}catch(e){}}
   var wrap=el("div",{cls:"tbl-wrap"});var tblE=el("table",{},thead,tbody);if(compact){tblE.style.width="100%";tblE.classList.add("ledc");}wrap.appendChild(tblE);
   if(compact)w.appendChild(el("div",{style:{fontSize:"11px",color:"var(--ink4)",margin:"0 0 6px"}},"Tap any entry for bill no., status, photo and edit. \u201CFull table\u201D shows every column."));
   w.appendChild(wrap);return w;
@@ -2715,7 +2723,7 @@ function rLogin(){
     addAudit("LOGIN",gU(result.user_id).name);
     document.getElementById("lr").style.display="none";
     document.getElementById("app").style.display="flex";
-    document.getElementById("bnav").style.display="block";
+    document.getElementById("bnav").style.display="";
     S.view="dash";
     renderShell();render();
     /* silent=true: the dashboard is already visible at this point (lines above), so
